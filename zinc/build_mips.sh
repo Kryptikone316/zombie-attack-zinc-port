@@ -17,15 +17,29 @@ mkdir -p "$BUILD" "$DIST/zombieattack"
 rm -rf "$DATA_OUT"
 mkdir -p "$DATA_OUT/classic" "$DATA_OUT/enhanced"
 
-gcc -m32 -O2 -fomit-frame-pointer \
-    "$ZINC_ROOT/bootstrap/zc.c" "$ZINC_ROOT/bootstrap/io.c" \
-    -o "$BUILD/zc-host"
+# ZC may name an already built Zinc compiler. Otherwise one is built here,
+# which needs a host gcc with -m32 support.
+if [ -z "${ZC:-}" ]; then
+    gcc -m32 -O2 -fomit-frame-pointer \
+        "$ZINC_ROOT/bootstrap/zc.c" "$ZINC_ROOT/bootstrap/io.c" \
+        -o "$BUILD/zc-host"
+    ZC=$BUILD/zc-host
+fi
 
-"$BUILD/zc-host" \
+# zc exits with status 0 even after a source error, so check its output and
+# never leave an older generated file to be compiled by mistake.
+rm -f "$BUILD/zombie_game.c"
+"$ZC" \
     -I "$ZINC_ROOT/lib/platform/h.os-mips32r2-o32" \
     -I "$ZINC_ROOT/lib" \
     -I "$ROOT/src" \
-    -o "$BUILD/zombie_game.c" "$ROOT/src/zombie_game.zc"
+    -o "$BUILD/zombie_game.c" "$ROOT/src/zombie_game.zc" \
+    > "$BUILD/zc.log" 2>&1 || { cat "$BUILD/zc.log"; exit 1; }
+cat "$BUILD/zc.log"
+if grep -q 'Error' "$BUILD/zc.log" || [ ! -s "$BUILD/zombie_game.c" ]; then
+    echo "Zinc compilation failed" >&2
+    exit 1
+fi
 
 MIPS_FLAGS="--sysroot=$SYSROOT -EL -mips32r2 -mtune=74kc -mabi=32 -mhard-float -mfp32 -mnan=legacy -G0 -O2 -fno-strict-aliasing -Wall"
 
@@ -47,6 +61,11 @@ MIPS_FLAGS="--sysroot=$SYSROOT -EL -mips32r2 -mtune=74kc -mabi=32 -mhard-float -
 cp "$BUILD/zombie-attack.mipsel" "$DIST/zombieattack/"
 cp "$ROOT/run.sh" "$ROOT/README.md" "$DIST/zombieattack/"
 cp "$ROOT/Zombie Attack.sh" "$DIST/"
+# TreeFrogUI shows art from .res/<launcher name without .sh>.png, not from the
+# port folder. The collection tooling reads boxart.png in the port folder.
+mkdir -p "$DIST/.res"
+cp "$ROOT/../boxart.png" "$DIST/zombieattack/boxart.png"
+cp "$ROOT/../boxart.png" "$DIST/.res/Zombie Attack.png"
 # Keep the source game's data intact for Classic. Enhanced starts from the
 # same baseline and overlays only the Zinc additions/replacements. The root
 # data directory remains an Enhanced-compatible fallback for older launchers.

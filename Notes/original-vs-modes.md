@@ -8,8 +8,42 @@ under `Installer/ZombieAttack/` and is never edited by the port.
 
 | Mode | Contract | Status |
 | --- | --- | --- |
-| Classic | Preserve the supplied game's rules, upgrade model, timing, and one-time upgrade flags. | Implemented in Zinc baseline path; only Pause and upgrade-menu cancel are added; hardware confirmation pending |
+| Classic | The supplied game's rules, art, sound, HUD, and timing, plus the deliberate differences listed below. | Rebuilt from the source on 2026-11-27; checked under QEMU; device test pending |
 | Enhanced | Preserve the original as a baseline while adding bounded ranked stat upgrades and optional configuration knobs. | In progress |
+
+## Deliberate Classic differences
+
+These are the only intended differences from the supplied source:
+
+1. Start pauses, with Resume and Exit to Main Menu.
+2. B or Start cancels the level-up menu.
+3. **Zombies hurt the commando.** The supplied source and the shipped i386
+   binary both set life to 20 and only ever read it to draw the life bar, so
+   the original commando is immune. New rule: a zombie within its original
+   stop-chasing distance (2-6 px on both axes) costs 1 life, at most once a
+   second per zombie. Stunned and dying zombies cannot bite. At 0 life the
+   Try Again / Exit to Main Menu panel appears and the best score is saved.
+4. All three zombie types spawn. The source's `rand_range(0,2)` excludes its
+   upper bound, so the original program never spawns the third.
+
+Also unlike the source: the level-up menu drops the "(Shift key)" and
+"(Space key)" hints, does not open once nothing is left to choose, and the
+volume settings apply to the original samples.
+
+Upgrades remain flags with no effect, as in the supplied source.
+
+## Code split
+
+`zinc/src/zombie_game.zc` is in three banner-marked parts: **CLASSIC GAME**,
+**ENHANCED GAME**, and **SHARED SHELL** (menus, settings, pause, game over, and
+main loop). Dialogue and easter-egg functions near the top are Enhanced only.
+Each mode has its own per-frame step (`update classic game`,
+`update enhanced game`) and its own drawing. They share actor storage, not
+rules. Keep new Enhanced systems out of the Classic step.
+
+Classic's HUD, level-up menu, background layers, sprite frames, and sound
+timing are written in Zinc. `zombie_host.c` gives it generic operations only
+(sprite, fill, original-font text, corpse layer, sample channels).
 
 ## Recorded differences
 
@@ -394,3 +428,223 @@ current/max ranks without adding a platform-sensitive ABI structure.
   +50 for saving all three, +50 for defeating the Big Bad Wolf, and a -25
   penalty per piglet eaten. The score is clamped at zero and each outcome is
   counted once.
+
+### 2026-11-27 — Classic rebuilt against the source; mode split
+
+Fixed in Classic:
+
+- Firing: the two muzzle frames alternate every 90 ms (they borrowed the walk
+  and idle counters before), the first round leaves on the press, shooting
+  roots the commando, and after an overheat he stays put until a new direction
+  press or until fire is released.
+- Shots no longer pass through zombies. Bullets are tested after each 2 px
+  step; testing once per drawn frame hit only 87% / 41% / 30% of aligned shots
+  at 16 / 33 / 50 ms frames. Now 100%.
+- Restored the Gun warm and Life bars, the original HUD and font, and the
+  original level-up menu.
+- Original `gun`, `zombie_hit`, groan, and surround samples replace tones.
+- Restored the sky and sun/moon layers (the see-through sky showed magenta),
+  60-second days and nights, dying animations, bodies left on the field, and
+  the 5x5 hit marker at the point of impact.
+- Zombies no longer walk backwards (the original sheet faces left).
+- Commando speed is 100 px/s again (rounding gave about 60), the idle
+  animation runs at 500 ms, and he starts at x=400.
+- Corrected the zombie vertical-chase range and spawn speed-up rounding, and
+  seeded each run from the clock.
+- Time Stop chosen in Classic no longer runs the Enhanced time freeze.
+
+Split and shared shell:
+
+- Classic never falls back to the merged data directory.
+- Menus reload the Enhanced art after a Classic run.
+- Help separates Classic from Enhanced; the speech setting is labelled
+  `ENHANCED SPEECH`.
+- Leaving a run no longer draws one extra game frame.
+- The menu font gained `:`, `,`, and `/` (they printed as `9`), and `V` no
+  longer looks like `U`.
+- Audio is topped up to a fixed cushion instead of 800 frames per game frame,
+  which fell short whenever the game ran below 60 fps.
+
+Enhanced gameplay rules are unchanged: with speech off and a scripted input
+run of 4,611 frames, all matched the previous build pixel for pixel except the
+two exit-to-menu transition frames (compared before the `V` glyph fix).
+
+### 2026-11-27 — Enhanced sky, art cleanup, pause, and random seed
+
+- The see-through sky in `farm.bmp` showed as solid magenta in Enhanced and
+  behind the menus. Both now draw the original sky and sun or moon behind the
+  farm (composed in Zinc). At night only the ground is shaded. Enhanced keeps
+  its 30-second days and nights.
+- Removed the magenta outline from 16 sprite sheets with
+  `zinc/tools/defringe.py`, which rewrites palette entries only. Run it on any
+  newly painted sheet.
+- Removed crop debris: two dashes under the sheep's hooves, slivers beside the
+  goat and llama and on both crow frames, and specks under the lawn mower.
+  Kept on purpose: the squirrel's thrown nut and motion lines, wood chips,
+  cow-pie flies, the farmer's loose straw, and the pickup and status icon
+  wings and speed lines.
+- Start now always pauses. While a cancelled offer is waiting, the pause panel
+  adds **Choose Upgrade** and the HUD says so. Before, Start reopened the
+  offer, so Enhanced could not be paused.
+- Every run, including Try Again, is seeded from the milliseconds since power
+  on. Enhanced used a fixed seed, so every run was the same.
+- The sprite copy routine now clips once per sprite. Its output is unchanged
+  and it is faster.
+
+With the old fixed seed patched back into a test copy, all hashed Enhanced
+game state matched the previous build after each of 30,000 scripted frames.
+
+### 2026-11-30 — Help pages and box art
+
+- How To Play is now three pages, Controls, Classic, and Enhanced, turned with
+  L1 and R1, with all text at the larger size. It is laid out in Zinc.
+- Added `boxart.png` (500x500, transparent, from the `screenshot.png` master).
+  The build copies it into the port folder and to
+  `.res/Zombie Attack.png`, which is where TreeFrogUI looks.
+- Device test of the previous build: logs clean, and the Classic best score
+  saves after a death.
+
+### 2026-11-30 — Enhanced upgrade cursor
+
+- The selected Enhanced upgrade was a thin dark grey outline, and rows 2 px
+  apart let the button below paint over its lower edge. The cursor is now a
+  filled button in a white frame (yellow with black text, or red at full rank),
+  with wider row spacing. The menu is laid out in Zinc. Classic keeps the
+  original menu and its yellow outline.
+
+### 2026-11-30 — Lawn Mower and Wood Chipper combat
+
+Found: the mower always ran along y=445; rounding slowed it so far that at rank
+1 it vanished near mid-field; it skipped stunned zombies; and both helpers
+deployed with nothing to hit. The chipper hurt only crows (0.3% of spawns before
+level 3) from one fixed spot.
+
+Lawn Mower:
+
+- Takes the lane that catches the most ground zombies (ties: nearest the
+  commando), enters from the side nearer that group, and always crosses the
+  whole field. Cuts each zombie once a pass, stunned or not.
+- Waits for two in a lane, or 4 s with only one.
+- Damage is `12 + 6*rank + 2*level + attack damage`; half-width of the lane is
+  `23 + 3*rank`. Ranks 4-5 turn round for a second pass down the new busiest
+  lane.
+
+Wood Chipper:
+
+- Stands at the left or right post, level with the group it covers most of; a
+  crow counts three times. Waits as the mower does.
+- Each volley hits every crow in front (damage unchanged) and, new, splinters
+  the nearest ground zombies for `4 + level/3`: one at ranks 1-2, two from rank
+  3. Ranks 3-4 can move once, and rank 5 twice, when nothing is left in front.
+- Wood chips fly to the nearest thing being hit.
+
+Both are written in Zinc; tuning values are `equ` constants.
+
+Same 300 ten-zombie hordes per rank at level 3, one 12 s window, only the
+helper doing damage; share of the horde's health removed, old to new:
+
+| Rank | Lawn Mower | Wood Chipper |
+|---|---|---|
+| 1 | 25% to 46% | 1% to 10% |
+| 3 | 35% to 60% | 1% to 33% |
+| 5 | 38% to 95% | 1% to 58% |
+
+### 2026-11-30 — Commando speech and the squirrel
+
+- Four two-part farm jokes were stored as eight separate lines and one was
+  picked at random, so a setup often had no punchline, and a punchline could
+  turn up alone. A joke now starts only at its setup and its punchline follows
+  in the same frame.
+- Bubbles last 3.8 s (was 2.8 s). Text is drawn at twice the size, wrapped to
+  28 characters a row; the bubble grows upwards.
+- The squirrel comes out only in daylight and goes into the tree at nightfall.
+  The wait for its next visit passes only during the day.
+- Fixed: thrown nuts stopped in mid-air when the squirrel left, because they
+  were only moved while it was out.
+
+### 2026-11-30 — Corpses, zombie rabbits and coyotes, unicorn stare (Enhanced)
+
+None of this touches Classic.
+
+- **Corpses.** Every Enhanced death leaves a body, stamped into the farm layer
+  (no per-frame cost); eating one repaints only its patch. Cap 64.
+  `assets/corpses.bmp` is generated from the living sheets: people on their
+  backs, animals belly up, llama and unicorn with the neck laid flat.
+- **Zombie rabbit** (enemy type 12). Arrives day or night, 3 at most from
+  outside. Moves in arcing, ragged hops, drifting to the commando; flees a
+  coyote with longer hops, can vault back past it from a wall, and cannot be
+  bitten in mid-hop. Bites for 1.
+- **Zombie coyote** (type 11). Night only; runs off at dawn. Hunts rabbits ahead
+  of the commando unless he is within 70 px. Most arrive hungry and walk to a
+  body to eat it (2.6 s); being hurt or crowded breaks off the meal.
+- **Calls.** A finished meal calls another coyote with an 8% chance, +3 points
+  per night, at most 25%; only one past the usual pack (2, or 3 from level 6),
+  and at least 20 s apart.
+- **Breeding.** Two rabbits staying within 64 px may have a baby between them
+  (about 6 s on average for a pair that stays put). Parents wait 15 s, the baby
+  18 s and cannot bite for 3 s. None within 100 px of the commando. Field limit 6.
+- **Summons are weaker** than their caller or weaker parent: 75% of its starting
+  health, 90% of its pace, bite one point softer (minimum 1), compounding.
+- **Fairness.** All coyotes share one bite on the commando every 0.9 s and all
+  rabbits one every 1.5 s. Held on a motionless commando, 4 coyotes and 6
+  rabbits cost 2.9 health a second, the same as one walker (17.7 before the
+  limits, with 5 and 8). Same bot, 120 runs each: typical run 71 s without the
+  new animals, 68 s with them.
+- **Unicorn stare.** 25% of arriving unicorns, at least 25 s apart: 0.9 s of
+  visible warning, then 1.6 s drawn at 45 px/s toward the nearest unicorn, never
+  closer than 70 px sideways. Firing still works; hurting or killing the
+  unicorn, or Time Stop, ends it.
+- Rabbit and coyote art is drawn by `tools/make_rabbit.py` and
+  `tools/make_coyote.py`. All behaviour is in Zinc; tuning values are `equ`
+  constants.
+
+### 2026-11-30 — The yeti, true speeds, and a new difficulty curve (Enhanced)
+
+**Yeti** (with any rank of Time Stop), a nod to Discworld's yeti; no text from
+the books is used. A fatal blow winds the commando back to his place about 3 s
+earlier with his health as it was then, at least 25/30/35/40/45% by rank, and
+cures poison and cripple. Time stops for the 2.6 s scene; nuts and nearby cow
+pies are cleared. The yeti pounces on the killer (a zombie dies; the wolf is
+driven off; the squirrel is sent home). Rest: 150/130/110/90/75 s, not counted
+while paused. A rescued death records no high score.
+
+**True speeds.** Rounding each frame's movement to whole pixels had flattened
+most enemy speeds into one, made the commando slow (about 62 px/s at 16 ms
+frames instead of 100), and made difficulty depend on frame rate. Enemies,
+commando, piglets, beagle and wolf now carry the remainder over. The wolf's
+written 110 would outrun the commando, so it is set to 60 (32 when shot, 90
+leaving), about how it actually moved before.
+
+**Curve.** The old arrival gap fell 10 ms per zombie, from 2 s to 0.5 s in about
+three minutes: a cliff. Now `2200 * 300 / (300 + seconds)` ms, floor 250. Also:
+3 s lull and 25% heal per level; health pickup 45% likely (before the usual roll)
+at half health or less if ammo is above a sixth; zombie bite every 550 ms (was
+350); speed growth stops at level 10, cap 105. The shared coyote and rabbit bite
+limits were lengthened to 1.4 s and 2.4 s so that all of them together still
+cost about what one walker does (1.9 against 1.8 health a second).
+
+Measured with a scripted stand-in player (80 runs each, 25 ms frames). It is
+not a person; use it to compare builds, not to predict anyone's times.
+
+| | Median run | 10th to 90th percentile |
+|---|---|---|
+| Skilled, before | 3.6 min | 3.2 to 7.2 min |
+| Skilled, now | 9.4 min | 6.4 to 16.1 min |
+| Casual, before | 3.4 min | 1.4 to 4.5 min |
+| Casual, now | 6.4 min | 2.6 to 10.7 min |
+
+Before, 70% of skilled runs ended in minutes 4 and 5. Now health lost per minute
+stays at 0-2 for five minutes, runs about 4-9 through minute 12, then climbs
+past 13. Results are similar at 16 and 40 ms frames. Without rabbits and
+coyotes the medians are 10.5 and 7.4 min.
+
+### 2026-11-30 — More Life improves health pickups (Enhanced)
+
+- A health pickup heals `5 + rank` (was always 5).
+- From rank 1 it also starts regrowth: one point every `2750 - 250*rank` ms for
+  `3 + 2*rank` s, giving 2, 3, 4, 6, 8 points at ranks 1-5. Another pickup
+  restarts the time; it never stacks, stops at full health, and cannot revive.
+  Green crosses rise beside the commando while it runs.
+- Stand-in player, 80 runs each: median skilled run 9.4 min before and after,
+  casual 6.4 to 6.5. A player who always takes More Life first still lasts less
+  than one with mixed choices (7.6 against 9.4 min, skilled).

@@ -9,39 +9,42 @@ Controls:
 
 - D-pad: move
 - A: fire/select upgrade
-- B: cancel the upgrade menu; Start pauses/resumes gameplay, or reopens a
-  pending upgrade offer
+- B: cancel the upgrade menu
+- Start: pause or resume. In Enhanced, a cancelled upgrade offer waits for
+  you: the pause panel then includes Choose Upgrade
 - Upgrades open automatically when score reaches the next level threshold
 - Select + Start: emergency exit to the frontend
 
 The executable opens at a Zinc-built main menu with Play Classic Game, Play
-Enhanced Game, Settings, High Scores, How To Play, and Exit Game. Settings are
-stored as `data/settings.cfg` so volume and Commando Speech choices survive a
-return to the frontend. Commando Speech defaults on, and can be toggled with
+Enhanced Game, Settings, High Scores, How To Play, and Exit Game. How To Play
+has Controls, Classic, and Enhanced pages, turned with L1 and R1. Settings are
+stored as `data/settings.cfg` so volume and Enhanced Speech choices survive a
+return to the frontend. Enhanced Speech defaults on, and can be toggled with
 Left/Right in Settings; it only affects Enhanced-mode dialogue bubbles. The
-current host has generated sound effects but no music stream, so the music
-value is retained for future audio work.
+host plays the original samples in Classic and generated effects in Enhanced.
+There is no music stream, so the music value is retained for future work.
 
 Classic and Enhanced best scores are stored independently in
 `data/highscores.cfg`. The High Scores page includes a separate reset entry
 under each mode's score.
 
-Classic mode now uses the original supplied BMP/WAV set from
-`data/classic/`, including the original commando, zombie, farm, and bullet
-art. Its gameplay path restores the supplied source's three humanoid classes,
-off-screen spawn geometry, movement cadence, 500 px/s bullet stepping, narrow
-bullet collision, rifle heat/overload behavior, score thresholds, and one-time
-upgrade flags. It does not run the Enhanced ammo, spread, support, pickup,
-mutation, rescue, or ranked-stat systems. Its only gameplay additions are
-Start pause/resume and B or Start canceling the upgrade menu. Enhanced mode loads the separate
+Classic mode uses the original supplied BMP and WAV set from `data/classic/`:
+art, font, and sound. It follows the supplied source's spawning, movement,
+firing and overheat cycle, bullet collision, HUD, day and night, level-up
+thresholds, and one-time upgrade flags (which, as in the source, have no
+effect). It runs none of the Enhanced systems. Its deliberate additions are
+pause, a way to cancel the level-up menu, and zombie bites (the original
+commando cannot be hurt). It also spawns all three zombie types, where an
+off-by-one in the source only spawned two. See
+`Notes/original-vs-modes.md`. Enhanced mode loads the separate
 `data/enhanced/` set and enables the Zinc additions.
 
 The package root `data/` remains an Enhanced-compatible fallback for older
 launchers. New mode-aware launches select the explicit variant before the first
 game frame, so selecting Classic cannot inherit Enhanced artwork.
 
-The build keeps the original BMP and WAV assets in `data/` for this first
-hardware validation build.
+Build with `sh zinc/build_mips.sh`. It compiles the Zinc compiler with the
+host's `gcc -m32`; set `ZC=/path/to/zc` to use an existing compiler instead.
 
 The current baseline uses score as experience/currency: tapping Start cannot
 bypass the threshold. Bullets use the original red sprite sheet and their
@@ -66,13 +69,15 @@ Rare zombie crows fly in irregular vertical weaving patterns while drifting
 toward the commando's area. They have low health and contact damage, making
 them a nuisance that is advantageous to clear rather than a major threat.
 
-A neutral squirrel periodically emerges beside the tree hole. It throws small
+A neutral squirrel keeps daylight hours: it periodically emerges beside the
+tree hole, and goes in to sleep at nightfall. It throws small
 "bad nuts" that lightly damage nearby things, then retreats back into the
 tree. The squirrel cannot be targeted or killed; its nuts are the only active
 hazard.
 
-The Enhanced commando can occasionally speak through a two-line comic-style
-dialogue bubble. Lines are throttled so combat remains readable and varied
+The Enhanced commando can occasionally speak through a comic-style dialogue
+bubble. Each stays up for 3.8 seconds, and two-part jokes and stories always
+finish before anything else is said. Lines are throttled so combat remains readable and varied
 comments are tied to enemy types, piglet rescue, wolf encounters, crows,
 unicorns, support upgrades, the Beagle Buddy, and pickups.
 
@@ -106,6 +111,44 @@ piglet eaten applies a small score penalty.
 The pause and death panels provide Resume/Try Again and Exit to Launcher
 choices. Exiting from pause abandons the current run and forfeits its score.
 
+In Enhanced, every enemy that dies leaves its body on the field (64 at most,
+oldest cleared first). Zombie rabbits come out day and night, hop erratically,
+and flee coyotes. Zombie coyotes come out only at night: they go after rabbits
+ahead of the commando, stop to eat bodies, and run off at dawn. A finished meal
+may call in another coyote, and rabbits that stay close may breed. Anything
+called or born is weaker than whoever brought it. These numbers add targets, not
+a faster rate of harm: all coyotes share one bite against the commando and all
+rabbits another.
+
+Each rank of More Life also makes a health pickup heal one point more (5 at
+rank 0, 10 at rank 5). From rank 1 a pickup then starts a slow regrowth, from 2
+points over 5 s at rank 1 to 8 over 13 s at rank 5. Another pickup restarts it
+without stacking.
+
+Time Stop also brings a yeti, a nod to the time-saving yeti of Discworld. On a
+blow that would kill the commando, the yeti takes it instead: he is wound back
+to where he stood about three seconds earlier, with the health he had then
+(at least a quarter, more at higher ranks), while time stands still. The yeti
+then pounces on whatever struck the blow, and needs 150 s to rest, falling to
+75 s at rank 5. The HUD shows YETI READY or the time left.
+
+**The difficulty curve.** Enhanced has no end. Arrivals start 2.2 s apart and
+close up smoothly: half that after five minutes, a third after ten, down to
+0.25 s. Every enemy moves at its own speed whatever the frame rate, growth with
+level stops at level 10, and nothing exceeds 105 px/s (the commando walks at
+100). A level-up gives back a quarter of full health and a 3 s lull, badly hurt
+commandos find more health, and a zombie bites every 0.55 s. The tuning values
+are `equ` constants near the top of `zombie_game.zc`. `tools/make_yeti.py` draws
+`assets/yeti-ally.bmp`.
+
+An arriving unicorn may fix the commando with a hypnotic stare. After a short
+warning he is drawn slowly towards the nearest unicorn for a moment. He can
+still fire, and hurting it breaks the spell.
+
+`tools/make_coyote.py` and `tools/make_rabbit.py` draw those two sheets, and
+`tools/make_corpses.py` builds `assets/corpses.bmp` from the living sheets; run
+it again after repainting any of them (it replaces hand edits to the corpses).
+
 Cows occasionally leave visible cow-pie land-mines behind them. A pie lasts
 10 seconds, deals 2 damage on contact, and is subject to an eight-hazard cap.
 
@@ -128,8 +171,18 @@ draws every active enemy consistently.
 The Laser Aim upgrade displays a thin light-red line that ends at the first
 aligned target and modestly improves projectile accuracy and damage.
 
-All ten Enhanced upgrades have five ranks. Wood Chipper and Lawn Mower improve
-their duration, damage, and cadence by rank; Time Stop periodically freezes
+All ten Enhanced upgrades have five ranks. The Lawn Mower runs down whichever
+lane holds the most ground zombies, from the nearer side, and makes a second
+pass at ranks 4 and 5. The Wood Chipper sets up where it covers the most
+targets: it shreds every crow in front of it and splinters the nearest ground
+zombies, and from rank 3 can move once its targets are gone. Both wait if there
+is nothing to hit, and improve with rank; Time Stop periodically freezes
 hostile enemies with a longer freeze and shorter cooldown at higher ranks.
 The rescue-pig event repeats after its wolf encounter ends.
 Start pauses the game, and Select+Start remains the emergency frontend exit.
+
+`tools/defringe.py` removes the magenta outline that appears when art is
+painted on a magenta background; run it on new sheets. Note that
+`tools/make_pickups.py` also writes the first placeholder versions of the
+animals and equipment, so running it as it stands would overwrite the painted
+sprites.

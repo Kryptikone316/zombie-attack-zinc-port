@@ -12,7 +12,14 @@
 
 #define GAME_W 640
 #define GAME_H 480
-#define ASSET_COUNT 33
+#define ASSET_COUNT 40
+#define WAVE_COUNT 13
+#define WAVE_CHANNELS 4
+/* The original samples are 8-bit; this leaves headroom when four overlap. */
+#define WAVE_GAIN 96
+/* About 60 ms queued ahead of the audio thread. */
+#define AUDIO_TARGET_FRAMES 2880
+#define AUDIO_MAX_FRAMES 4800
 #define ASSET_FARM 0
 #define ASSET_COMMANDO 1
 #define ASSET_ZOMBIE 2
@@ -46,6 +53,15 @@
 #define ASSET_ICON 30
 #define ASSET_YETI 31
 #define ASSET_FARMER 32
+/* The original sky layers serve both modes. The font is Classic only. */
+#define ASSET_SKY 33
+#define ASSET_SUNMOON 34
+#define ASSET_FONT 35
+/* Enhanced only. */
+#define ASSET_COYOTE 36
+#define ASSET_RABBIT 37
+#define ASSET_CORPSES 38
+#define ASSET_YETI_ALLY 39
 
 typedef struct {
     int w;
@@ -75,8 +91,35 @@ static const char *asset_names[ASSET_COUNT] = {
     "rescue-piglet.bmp", "big-bad-wolf.bmp", "beagle-buddy.bmp",
     "pickup-ammo.bmp", "lawn-mower.bmp", "wood-chipper.bmp",
     "squirrel.bmp", "bad-nut.bmp", "icon.bmp", "yeti.bmp",
-    "farmer-easter-egg.bmp"
+    "farmer-easter-egg.bmp", "sky.bmp", "sunmoon.bmp", "font.bmp",
+    "zombie-coyote.bmp", "zombie-rabbit.bmp", "corpses.bmp", "yeti-ally.bmp"
 };
+
+typedef struct {
+    unsigned char *samples;   /* unsigned 8-bit mono */
+    unsigned int length;
+    unsigned int rate;
+} wave_t;
+
+typedef struct {
+    const wave_t *wave;
+    unsigned int position;
+    unsigned int fraction;    /* in 1/HWAUDIO_RATE of a source sample */
+} wave_channel_t;
+
+static const char *wave_names[WAVE_COUNT] = {
+    "gun.wav", "zombie_hit.wav",
+    "zombie_sound01.wav", "zombie_sound02.wav", "zombie_sound03.wav",
+    "zombie_sound04.wav", "zombie_sound05.wav", "zombie_sound06.wav",
+    "zombie_sound07.wav", "zombie_sound08.wav",
+    "surround01.wav", "surround02.wav", "surround03.wav"
+};
+static wave_t waves[WAVE_COUNT];
+static wave_channel_t wave_channels[WAVE_CHANNELS];
+/* The farm layer, drawn over the sky. Classic stamps fallen zombies onto it. */
+static unsigned short layer[GAME_W * GAME_H];
+/* Rows with nothing see-through. Stamps only add solid pixels. */
+static unsigned char layer_row_solid[GAME_H];
 
 static unsigned short rd16(const unsigned char *p)
 {
@@ -177,22 +220,25 @@ static void release_assets(void)
     }
 }
 
-static int load_asset_set(const char *directory, int required_count)
+/* Classic is the original game's own sheets and nothing else. */
+static int classic_asset(int index)
+{
+    return index == ASSET_FARM || index == ASSET_COMMANDO ||
+           index == ASSET_ZOMBIE || index == ASSET_BULLET ||
+           index == ASSET_SKY || index == ASSET_SUNMOON ||
+           index == ASSET_FONT;
+}
+
+static int load_asset_set(const char *directory, int classic)
 {
     char path[512];
     int i;
 
     release_assets();
     for (i = 0; i < ASSET_COUNT; i++) {
+        if (classic ? !classic_asset(i) : i == ASSET_FONT) continue;
         snprintf(path, sizeof(path), "%s/%s", directory, asset_names[i]);
         if (load_bmp(path, &assets[i]) != 0) {
-            if (i >= required_count) {
-                /* Classic deliberately contains only the original four
-                 * runtime sheets. Enhanced-only sprites are not required
-                 * while that mode is active. */
-                memset(&assets[i], 0, sizeof(assets[i]));
-                continue;
-            }
             fprintf(stderr, "zombie: unable to load %s\n", path);
             release_assets();
             return -1;
@@ -200,6 +246,117 @@ static int load_asset_set(const char *directory, int required_count)
     }
     snprintf(asset_root, sizeof(asset_root), "%s", directory);
     return 0;
+}
+
+static unsigned int rd_tag(const unsigned char *p, const char *tag)
+{
+    return memcmp(p, tag, 4) == 0;
+}
+
+/* Accepts what the original ships: uncompressed 8-bit mono PCM. */
+static int load_wav(const char *path, wave_t *wave)
+{
+    FILE *file;
+    unsigned char header[12], chunk[8], format[16];
+    unsigned int size;
+    unsigned int rate = 0;
+
+    file = fopen(path, "rb");
+    if (!file) return -1;
+    if (fread(header, 1, 12, file) != 12 || !rd_tag(header, "RIFF") ||
+        !rd_tag(header + 8, "WAVE")) {
+        fclose(file);
+        return -1;
+    }
+    while (fread(chunk, 1, 8, file) == 8) {
+        size = rd32(chunk + 4);
+        if (size > 4u * 1024u * 1024u) break;
+        if (rd_tag(chunk, "fmt ") && size >= 16) {
+            if (fread(format, 1, 16, file) != 16) break;
+            if (rd16(format) != 1 || rd16(format + 2) != 1 ||
+                rd16(format + 14) != 8) break;
+            rate = rd32(format + 4);
+            if (fseek(file, (long)(size - 16 + (size & 1)), SEEK_CUR) != 0)
+                break;
+        } else if (rd_tag(chunk, "data") && rate > 0 && size > 0) {
+            wave->samples = (unsigned char *)malloc(size);
+            if (!wave->samples) break;
+            wave->length = (unsigned int)fread(wave->samples, 1, size, file);
+            wave->rate = rate;
+            fclose(file);
+            return 0;
+        } else if (fseek(file, (long)(size + (size & 1)), SEEK_CUR) != 0) {
+            break;
+        }
+    }
+    fclose(file);
+    return -1;
+}
+
+static void load_waves(void)
+{
+    char path[512];
+    int i;
+    for (i = 0; i < WAVE_COUNT; i++) {
+        snprintf(path, sizeof(path), "%s/classic/%s", data_root, wave_names[i]);
+        if (load_wav(path, &waves[i]) != 0)
+            fprintf(stderr, "zombie: unable to load %s\n", path);
+    }
+}
+
+static void release_waves(void)
+{
+    int i;
+    memset(wave_channels, 0, sizeof(wave_channels));
+    for (i = 0; i < WAVE_COUNT; i++) {
+        free(waves[i].samples);
+        waves[i].samples = NULL;
+    }
+}
+
+void zombie_host_wave_play(int channel, int wave)
+{
+    if (channel < 0 || channel >= WAVE_CHANNELS ||
+        wave < 0 || wave >= WAVE_COUNT || !waves[wave].samples) return;
+    wave_channels[channel].wave = &waves[wave];
+    wave_channels[channel].position = 0;
+    wave_channels[channel].fraction = 0;
+}
+
+void zombie_host_wave_stop(int channel)
+{
+    if (channel >= 0 && channel < WAVE_CHANNELS)
+        wave_channels[channel].wave = NULL;
+}
+
+int zombie_host_wave_playing(int channel)
+{
+    /* With no audio device nothing would ever finish; report busy. */
+    if (!audio_active) return 1;
+    if (channel < 0 || channel >= WAVE_CHANNELS) return 0;
+    return wave_channels[channel].wave != NULL;
+}
+
+/* Next output sample of all playing channels, centred on zero. */
+static int mix_waves(void)
+{
+    int i;
+    int sum = 0;
+    for (i = 0; i < WAVE_CHANNELS; i++) {
+        wave_channel_t *channel = &wave_channels[i];
+        const wave_t *wave = channel->wave;
+        if (!wave) continue;
+        sum += (int)wave->samples[channel->position] - 128;
+        channel->fraction += wave->rate;
+        while (channel->fraction >= HWAUDIO_RATE) {
+            channel->fraction -= HWAUDIO_RATE;
+            channel->position++;
+        }
+        if (channel->position >= wave->length) channel->wave = NULL;
+    }
+    if (sum > 127) sum = 127;
+    if (sum < -127) sum = -127;
+    return sum * WAVE_GAIN;
 }
 
 static unsigned short tint_pixel(unsigned short color, int tint)
@@ -223,26 +380,49 @@ static unsigned short tint_pixel(unsigned short color, int tint)
     return (unsigned short)((r << 11) | (g << 5) | b);
 }
 
+static void blit_image(unsigned short *target, int asset, int sx, int sy,
+                       int sw, int sh, int dx, int dy, int flip, int tint)
+{
+    image_t *image = &assets[asset];
+    /* x and y count across the destination rectangle. */
+    int x0 = 0, x1 = sw, y0 = 0, y1 = sh;
+    int x, y, step;
+    if (!image->pixels) return;
+
+    /* Clip once, to both the screen and the source sheet, so the pixel loop
+     * has no edge tests. */
+    if (y0 < -dy) y0 = -dy;
+    if (y0 < -sy) y0 = -sy;
+    if (y1 > GAME_H - dy) y1 = GAME_H - dy;
+    if (y1 > image->h - sy) y1 = image->h - sy;
+    if (x0 < -dx) x0 = -dx;
+    if (x1 > GAME_W - dx) x1 = GAME_W - dx;
+    if (flip) {
+        if (x0 < sx + sw - image->w) x0 = sx + sw - image->w;
+        if (x1 > sx + sw) x1 = sx + sw;
+    } else {
+        if (x0 < -sx) x0 = -sx;
+        if (x1 > image->w - sx) x1 = image->w - sx;
+    }
+    if (x0 >= x1) return;
+    step = flip ? -1 : 1;
+
+    for (y = y0; y < y1; y++) {
+        const unsigned short *row = image->pixels + (sy + y) * image->w;
+        unsigned short *to = target + (dy + y) * GAME_W + dx;
+        int from = flip ? sx + sw - 1 - x0 : sx + x0;
+        for (x = x0; x < x1; x++, from += step) {
+            unsigned short color = row[from];
+            if (color != transparent)
+                to[x] = tint ? tint_pixel(color, tint) : color;
+        }
+    }
+}
+
 static void draw_image_tinted(int asset, int sx, int sy, int sw, int sh,
                               int dx, int dy, int flip, int tint)
 {
-    image_t *image = &assets[asset];
-    int x, y;
-    if (!image->pixels) return;
-    for (y = 0; y < sh; y++) {
-        int py = dy + y;
-        int source_y = sy + y;
-        if (py < 0 || py >= GAME_H || source_y < 0 || source_y >= image->h) continue;
-        for (x = 0; x < sw; x++) {
-            int px = dx + x;
-            int source_x = flip ? sx + sw - 1 - x : sx + x;
-            unsigned short color;
-            if (px < 0 || px >= GAME_W || source_x < 0 || source_x >= image->w) continue;
-            color = image->pixels[source_y * image->w + source_x];
-            if (color != transparent)
-                framebuffer[py * GAME_W + px] = tint_pixel(color, tint);
-        }
-    }
+    blit_image(framebuffer, asset, sx, sy, sw, sh, dx, dy, flip, tint);
 }
 
 static void draw_image(int asset, int sx, int sy, int sw, int sh,
@@ -262,19 +442,7 @@ static void fill_rect(int x, int y, int w, int h, unsigned short color)
     }
 }
 
-static void darken(void)
-{
-    int i;
-    for (i = 0; i < GAME_W * GAME_H; i++) {
-        unsigned short p = framebuffer[i];
-        unsigned int r = (p >> 11) & 31u;
-        unsigned int g = (p >> 5) & 63u;
-        unsigned int b = p & 31u;
-        framebuffer[i] = (unsigned short)(((r / 2u) << 11) | ((g / 2u) << 5) | (b / 2u));
-    }
-}
-
-static const char *const font_data[42] = {
+static const char *const font_data[45] = {
     "01110100011000111111100011000110001", "11110100011000111110100011000111110",
     "01111100001000010000100001000001111", "11110100011000110001100011000111110",
     "11111100001000011110100001000011111", "11111100001000011110100001000010000",
@@ -285,7 +453,7 @@ static const char *const font_data[42] = {
     "01110100011000110001100011000101110", "11110100011000111110100001000010000",
     "01110100011000110001101011001001101", "11110100011000111110101001001010001",
     "01111100001000001110000011000111110", "11111001000010000100001000010000100",
-    "10001100011000110001100011000101110", "10001100011000110001100011000101010",
+    "10001100011000110001100011000101110", "10001100011000110001100010101000100",
     "10001100011000110101101011101110001", "10001100010101000100010101000110001",
     "10001100010101000100001000010000100", "11111000010001000100010001000011111",
     "01110100011000110001100011000101110", "00100011000010000100001000010001110",
@@ -296,7 +464,9 @@ static const char *const font_data[42] = {
     "00000001000010011111001000010000000", "00000000000000011111000000000000000",
     "00100001000010000100001000000000100",
     "00100001000000000000000000000000000", "00000000000000000000000000000000100",
-    "01110100010000100010001000000000100"
+    "01110100010000100010001000000000100",
+    "00000001000000000000001000000000000", "00000000000000000000001000010001000",
+    "00001000010001000100010001000010000"
 };
 
 static int font_index(char c)
@@ -309,7 +479,10 @@ static int font_index(char c)
     if (c == '\'') return 39;
     if (c == '.') return 40;
     if (c == '?') return 41;
-    return 35;
+    if (c == ':') return 42;
+    if (c == ',') return 43;
+    if (c == '/') return 44;
+    return -1;
 }
 
 static void draw_text_color(int x, int y, const char *text, int scale,
@@ -318,7 +491,7 @@ static void draw_text_color(int x, int y, const char *text, int scale,
     int i, row, col;
     for (i = 0; text[i]; i++) {
         int index = font_index(text[i]);
-        if (text[i] == ' ') { x += 6 * scale; continue; }
+        if (index < 0) { x += 6 * scale; continue; }
         for (row = 0; row < 7; row++) {
             for (col = 0; col < 5; col++) {
                 if (font_data[index][row * 5 + col] == '1')
@@ -387,10 +560,11 @@ int zombie_host_init(int unused)
     if (!data_dir || !*data_dir) data_dir = "./data";
     snprintf(data_root, sizeof(data_root), "%s", data_dir);
     snprintf(path, sizeof(path), "%s/enhanced", data_dir);
-    if (load_asset_set(path, ASSET_COUNT) != 0 &&
-        load_asset_set(data_dir, ASSET_COUNT) != 0) {
+    if (load_asset_set(path, 0) != 0 &&
+        load_asset_set(data_dir, 0) != 0) {
         return -1;
     }
+    load_waves();
     memset(framebuffer, 0, sizeof(framebuffer));
     joykey_init();
     display_active = hwdisp_init() == 0;
@@ -413,11 +587,13 @@ int zombie_host_set_mode(int mode)
 
     snprintf(path, sizeof(path), "%s/%s", data_root,
              mode == 0 ? "classic" : "enhanced");
-    if (load_asset_set(path, mode == 0 ? ASSET_PICKUP_HEALTH : ASSET_COUNT) == 0)
-        return 0;
+    /* Classic never falls back to the merged root: it would pick up
+     * Enhanced artwork. */
+    if (mode == 0) return load_asset_set(path, 1);
+    if (load_asset_set(path, 0) == 0) return 0;
 
     /* Development cards from before the split remain usable. */
-    return load_asset_set(data_root, ASSET_COUNT);
+    return load_asset_set(data_root, 0);
 }
 
 void zombie_host_deinit(int unused)
@@ -426,6 +602,7 @@ void zombie_host_deinit(int unused)
     if (audio_active) hwaudio_deinit();
     if (display_active) hwdisp_deinit();
     release_assets();
+    release_waves();
 }
 
 unsigned int zombie_host_settings_load(int unused)
@@ -567,13 +744,163 @@ void zombie_host_sleep(int milliseconds)
     if (milliseconds > 0) usleep((useconds_t)milliseconds * 1000u);
 }
 
-void zombie_host_background(int night)
+void zombie_host_sprite(int asset, int sx, int sy, int sw, int sh,
+                        int dx, int dy, int flip)
 {
-    if (assets[ASSET_FARM].pixels && assets[ASSET_FARM].w == GAME_W && assets[ASSET_FARM].h == GAME_H)
-        memcpy(framebuffer, assets[ASSET_FARM].pixels, sizeof(framebuffer));
-    else
-        fill_rect(0, 0, GAME_W, GAME_H, 0x3186);
-    if (night) darken();
+    if (asset >= 0 && asset < ASSET_COUNT)
+        draw_image(asset, sx, sy, sw, sh, dx, dy, flip);
+}
+
+void zombie_host_fill(int x, int y, int w, int h, int color)
+{
+    fill_rect(x, y, w, h, (unsigned short)color);
+}
+
+void zombie_host_layer_reset(int asset)
+{
+    int i, x, y;
+    if (asset >= 0 && asset < ASSET_COUNT && assets[asset].pixels &&
+        assets[asset].w == GAME_W && assets[asset].h == GAME_H) {
+        memcpy(layer, assets[asset].pixels, sizeof(layer));
+    } else {
+        for (i = 0; i < GAME_W * GAME_H; i++) layer[i] = transparent;
+    }
+    for (y = 0; y < GAME_H; y++) {
+        for (x = 0; x < GAME_W && layer[y * GAME_W + x] != transparent; x++) {}
+        layer_row_solid[y] = x == GAME_W;
+    }
+}
+
+/* While set, stamps only touch this rectangle of the layer. */
+static int clip_on, clip_x0, clip_y0, clip_x1, clip_y1;
+
+/* Copies a rectangle of a full-screen asset back into the layer, undoing any
+ * stamps there, and clips later stamps to it until unclipped. Rows that were
+ * solid stay solid: only rows inside the rectangle change, and they are
+ * rechecked. */
+void zombie_host_layer_restore(int asset, int x, int y, int w, int h)
+{
+    int row, column;
+    clip_on = 1;
+    clip_x0 = x < 0 ? 0 : x;
+    clip_y0 = y < 0 ? 0 : y;
+    clip_x1 = x + w > GAME_W ? GAME_W : x + w;
+    clip_y1 = y + h > GAME_H ? GAME_H : y + h;
+    if (asset < 0 || asset >= ASSET_COUNT || !assets[asset].pixels ||
+        assets[asset].w != GAME_W || assets[asset].h != GAME_H ||
+        clip_x0 >= clip_x1) return;
+    for (row = clip_y0; row < clip_y1; row++) {
+        memcpy(layer + row * GAME_W + clip_x0,
+               assets[asset].pixels + row * GAME_W + clip_x0,
+               (size_t)(clip_x1 - clip_x0) * sizeof(*layer));
+        for (column = 0; column < GAME_W &&
+             layer[row * GAME_W + column] != transparent; column++) {}
+        layer_row_solid[row] = column == GAME_W;
+    }
+}
+
+void zombie_host_layer_unclip(int unused)
+{
+    (void)unused;
+    clip_on = 0;
+}
+
+void zombie_host_layer_stamp(int asset, int sx, int sy, int sw, int sh,
+                             int dx, int dy, int flip)
+{
+    if (asset < 0 || asset >= ASSET_COUNT) return;
+    if (clip_on) {
+        /* Trim the destination, and move the source window to match. A
+         * flipped copy reads right to left, so its sides swap. */
+        int left = clip_x0 > dx ? clip_x0 - dx : 0;
+        int right = dx + sw > clip_x1 ? dx + sw - clip_x1 : 0;
+        int top = clip_y0 > dy ? clip_y0 - dy : 0;
+        int bottom = dy + sh > clip_y1 ? dy + sh - clip_y1 : 0;
+        if (left + right >= sw || top + bottom >= sh) return;
+        sx += flip ? right : left;
+        sw -= left + right;
+        dx += left;
+        sy += top;
+        sh -= top + bottom;
+        dy += top;
+    }
+    blit_image(layer, asset, sx, sy, sw, sh, dx, dy, flip, 0);
+}
+
+/* Draws the layer, at half brightness when shade is set. */
+void zombie_host_layer_draw(int shade)
+{
+    int x, y;
+    for (y = 0; y < GAME_H; y++) {
+        const unsigned short *from = layer + y * GAME_W;
+        unsigned short *to = framebuffer + y * GAME_W;
+        if (!shade && layer_row_solid[y]) {
+            memcpy(to, from, GAME_W * sizeof(*to));
+        } else if (!shade) {
+            for (x = 0; x < GAME_W; x++)
+                if (from[x] != transparent) to[x] = from[x];
+        } else {
+            for (x = 0; x < GAME_W; x++)
+                if (from[x] != transparent)
+                    to[x] = (unsigned short)((from[x] >> 1) & 0x7bef);
+        }
+    }
+}
+
+/* The original 7x14 font from data/classic/font.bmp, laid out as in
+ * s_font.c. */
+#define CLASSIC_CHAR_W 7
+#define CLASSIC_CHAR_H 14
+
+static void draw_classic_char(char c, int x, int y, unsigned short color)
+{
+    static const char *const rows[3] = {
+        "QWERTYUIOPASDFGHJKLZXCVBNM",
+        "qwertyuiopasdfghjklzxcvbnm",
+        "1234567890!?()<>,.;:'\"@-=_+/"
+    };
+    const image_t *image = &assets[ASSET_FONT];
+    int row, px, py;
+
+    if (!image->pixels || !c) return;
+    for (row = 0; row < 3; row++) {
+        const char *found = strchr(rows[row], c);
+        int sx;
+        if (!found) continue;
+        sx = (int)(found - rows[row]) * CLASSIC_CHAR_W;
+        for (py = 0; py < CLASSIC_CHAR_H; py++) {
+            int sy = row * CLASSIC_CHAR_H + py;
+            if (sy >= image->h) break;
+            for (px = 0; px < CLASSIC_CHAR_W && sx + px < image->w; px++) {
+                if (image->pixels[sy * image->w + sx + px] != transparent)
+                    fill_rect(x + px, y + py, 1, 1, color);
+            }
+        }
+        return;
+    }
+}
+
+int zombie_host_text(char *text, int x, int y, int color)
+{
+    int i;
+    for (i = 0; text[i]; i++) {
+        draw_classic_char(text[i], x, y, (unsigned short)color);
+        x += CLASSIC_CHAR_W;
+    }
+    return x;
+}
+
+void zombie_host_text_centered(char *text, int center_x, int y, int color)
+{
+    int width = (int)strlen(text) * CLASSIC_CHAR_W + 1;
+    zombie_host_text(text, center_x - width / 2, y, color);
+}
+
+int zombie_host_number(int value, int x, int y, int color)
+{
+    char text[16];
+    snprintf(text, sizeof(text), "%d", value);
+    return zombie_host_text(text, x, y, color);
 }
 
 void zombie_host_yeti(int x, int y)
@@ -751,16 +1078,11 @@ void zombie_host_hud(int score, int life, int level, int night, int count,
 {
     fill_rect(0, 0, GAME_W, 39, 0x2104);
     draw_text(6, 4, "ZOMBIE ATTACK", 1);
-    if (ammo_max > 0) {
-        draw_text(170, 4, "AMMO", 1); draw_number_scaled(200, 4, ammo, 1);
-        draw_text(265, 4, "SCORE", 1); draw_number_scaled(302, 4, score, 1);
-        draw_text(395, 4, "LIFE", 1); draw_number_scaled(425, 4, life, 1);
-        draw_text(490, 4, "LVL", 1); draw_number_scaled(514, 4, level, 1);
-    } else {
-        draw_text(210, 4, "SCORE", 1); draw_number_scaled(247, 4, score, 1);
-        draw_text(365, 4, "LIFE", 1); draw_number_scaled(395, 4, life, 1);
-        draw_text(490, 4, "LVL", 1); draw_number_scaled(514, 4, level, 1);
-    }
+    draw_text(170, 4, "AMMO", 1); draw_number_scaled(200, 4, ammo, 1);
+    (void)ammo_max;
+    draw_text(265, 4, "SCORE", 1); draw_number_scaled(302, 4, score, 1);
+    draw_text(395, 4, "LIFE", 1); draw_number_scaled(425, 4, life, 1);
+    draw_text(490, 4, "LVL", 1); draw_number_scaled(514, 4, level, 1);
     draw_time_icon(8, 22, night);
     if (rescue_active) {
         draw_text(95, 25, "PIG", 1);
@@ -779,7 +1101,6 @@ void zombie_host_launcher(int selected)
         "HIGH SCORES", "HOW TO PLAY", "EXIT GAME"
     };
     int i;
-    zombie_host_background(1);
     fill_rect(86, 44, 468, 392, 0x2104);
     fill_rect(91, 49, 458, 382, 0x51e0);
     draw_image(ASSET_ICON, 0, 0, 48, 48, 116, 68, 0);
@@ -801,7 +1122,6 @@ void zombie_host_high_score_menu(int selected, int classic, int enhanced)
         "RESET ENHANCED SCORE", "BACK"
     };
     int i;
-    zombie_host_background(1);
     fill_rect(96, 55, 448, 370, 0x2104);
     fill_rect(101, 60, 438, 360, 0x51e0);
     draw_text(254, 92, "HIGH SCORES", 2);
@@ -820,12 +1140,11 @@ void zombie_host_settings_menu(int selected, int sound, int music, int global,
                                int dialogue)
 {
     static const char *labels[5] = {
-        "SOUND VOLUME", "MUSIC VOLUME", "GLOBAL VOLUME", "COMMANDO SPEECH",
+        "SOUND VOLUME", "MUSIC VOLUME", "GLOBAL VOLUME", "ENHANCED SPEECH",
         "BACK"
     };
     int values[3] = { sound, music, global };
     int i;
-    zombie_host_background(1);
     fill_rect(96, 55, 448, 370, 0x2104);
     fill_rect(101, 60, 438, 360, 0x51e0);
     draw_text(230, 92, "SETTINGS", 2);
@@ -841,30 +1160,30 @@ void zombie_host_settings_menu(int selected, int sound, int music, int global,
     draw_text(145, 405, "MUSIC IS STORED FOR FUTURE", 1);
 }
 
-void zombie_host_help(int unused)
+/* The 5x7 menu font, for screens that Zinc lays out. */
+void zombie_host_label(char *text, int x, int y, int scale)
 {
-    (void)unused;
-    zombie_host_background(1);
-    fill_rect(78, 48, 484, 385, 0x2104);
-    fill_rect(83, 53, 474, 375, 0x51e0);
-    draw_text(248, 75, "HOW TO PLAY", 2);
-    draw_text(130, 120, "D-PAD", 2);
-    draw_text(330, 120, "MOVE", 2);
-    draw_text(130, 165, "A", 2);
-    draw_text(330, 165, "FIRE OR SELECT", 2);
-    draw_text(130, 210, "B", 2);
-    draw_text(330, 210, "CANCEL MENUS", 2);
-    draw_text(130, 255, "START", 2);
-    draw_text(330, 255, "PAUSE GAME", 2);
-    draw_text(110, 300, "SELECT + START", 2);
-    draw_text(330, 300, "EXIT TO FRONTEND", 2);
-    draw_text(130, 320, "DAY/NIGHT: VISIBILITY ONLY", 1);
-    draw_text(130, 335, "SHOOT WOLF TO SLOW HIM", 1);
-    draw_text(130, 350, "CARRY PIGLETS TO THE BARN", 1);
-    draw_text(130, 365, "SAVE ALL THREE TO DAMAGE WOLF", 1);
-    draw_text(180, 380, "HIGH SCORES IN MAIN MENU", 1);
-    draw_text(145, 395, "PAUSE/DEATH MENUS HAVE EXIT", 1);
-    draw_text(254, 415, "A OR B BACK", 2);
+    draw_text(x, y, text, scale);
+}
+
+void zombie_host_label_colour(char *text, int x, int y, int scale, int color)
+{
+    draw_text_color(x, y, text, scale, (unsigned short)color);
+}
+
+int zombie_host_label_number(int value, int x, int y, int scale, int color)
+{
+    char text[16];
+    snprintf(text, sizeof(text), "%d", value);
+    draw_text_color(x, y, text, scale, (unsigned short)color);
+    return x + (int)strlen(text) * 6 * scale;
+}
+
+void zombie_host_label_centered(char *text, int center_x, int y, int scale)
+{
+    /* Each glyph is five columns wide with one column between glyphs. */
+    int width = ((int)strlen(text) * 6 - 1) * scale;
+    draw_text(center_x - width / 2, y, text, scale);
 }
 
 typedef struct {
@@ -872,7 +1191,7 @@ typedef struct {
     const char *line_two;
 } dialogue_t;
 
-static const dialogue_t dialogue_lines[190] = {
+static const dialogue_t dialogue_lines[203] = {
     { "", "" },
     { "YOU WALKED IN!", "NOW WALK IT OFF" },
     { "BACK TO THE GRAVE", "NO AUTOGRAPHS" },
@@ -1062,83 +1381,81 @@ static const dialogue_t dialogue_lines[190] = {
     { "IS THAT A YETI OVER THERE?", "HEY, LOOK!" },
     { "DANG... DIDN'T WORK.", "WORTH A TRY." },
     { "BACK TO SHOOTING", "PLAN B IS BULLETS" },
-    { "IF YOU GUYS COUNT YOURSELVES", "DO YOU FALL ASLEEP? GUESS NOT." }
+    { "IF YOU GUYS COUNT YOURSELVES", "DO YOU FALL ASLEEP? GUESS NOT." },
+    /* 190-192 coyote, 193-195 rabbit, 196 first coyote of a run. */
+    { "BAD DOG!", "VERY BAD DOG" },
+    { "NIGHT SHIFT'S OVER", "FOR YOU, COYOTE" },
+    { "GO SCAVENGE", "SOMEWHERE ELSE" },
+    { "HARE TODAY", "GONE TOMORROW" },
+    { "HOP OFF", "PERMANENTLY" },
+    { "NOT SO LUCKY", "THOSE FEET" },
+    { "COYOTES?", "HERE COMES THE NIGHT SHIFT" },
+    /* 197 a coyote calls another, 198 first rabbit birth of a run. */
+    { "DID THAT COYOTE JUST", "PHONE A FRIEND?" },
+    { "DON'T TELL ME", "THEY MULTIPLY" },
+    /* 199 the unicorn's stare. */
+    { "SO... SPARKLY...", "NO! BAD UNICORN!" },
+    /* 200-202 wound back by the yeti. */
+    { "HANG ON.", "DIDN'T I JUST DIE?" },
+    { "I OWE THAT YETI", "A VERY BIG ONE" },
+    { "I'VE BEEN HERE BEFORE.", "NOT DYING TWICE." }
 };
+
+/* Bubble text is drawn at twice the font size and wrapped to this width, which
+ * keeps the longest line from spreading across the screen. */
+#define BUBBLE_COLUMNS 28
+#define BUBBLE_ROWS 4
+#define BUBBLE_ROW_HEIGHT 18
+
+static int wrap_bubble_text(const char *text,
+                            char rows[BUBBLE_ROWS][BUBBLE_COLUMNS + 1],
+                            int count)
+{
+    while (*text && count < BUBBLE_ROWS) {
+        int length = (int)strlen(text);
+        if (length > BUBBLE_COLUMNS) {
+            length = BUBBLE_COLUMNS;
+            while (length > 0 && text[length] != ' ') length--;
+            if (length == 0) length = BUBBLE_COLUMNS;
+        }
+        memcpy(rows[count], text, (size_t)length);
+        rows[count][length] = 0;
+        count++;
+        text += length;
+        while (*text == ' ') text++;
+    }
+    return count;
+}
 
 void zombie_host_dialogue(int id, int x, int y)
 {
-    int width;
-    int line_width;
-    int left;
-    int top;
+    char rows[BUBBLE_ROWS][BUBBLE_COLUMNS + 1];
+    int count, i, columns = 0;
+    int width, height, left, top;
     if (id <= 0 || id >= (int)(sizeof(dialogue_lines) / sizeof(dialogue_lines[0])))
         return;
-    line_width = (int)strlen(dialogue_lines[id].line_one);
-    width = (int)strlen(dialogue_lines[id].line_two);
-    if (width > line_width) line_width = width;
-    width = line_width * 6 + 20;
+    count = wrap_bubble_text(dialogue_lines[id].line_one, rows, 0);
+    count = wrap_bubble_text(dialogue_lines[id].line_two, rows, count);
+    for (i = 0; i < count; i++) {
+        if ((int)strlen(rows[i]) > columns) columns = (int)strlen(rows[i]);
+    }
+    width = columns * 12 - 2 + 20;
     if (width < 150) width = 150;
-    if (width > 330) width = 330;
+    height = count * BUBBLE_ROW_HEIGHT + 10;
     left = x - width / 2;
     if (left < 5) left = 5;
     if (left + width > GAME_W - 5) left = GAME_W - 5 - width;
-    top = y - 145;
+    /* The bubble grows upwards, clear of the status icons over the head. */
+    top = y - 107 - height;
     if (top < 42) top = 42;
-    fill_rect(left, top, width, 38, 0x0000);
-    fill_rect(left + 2, top + 2, width - 4, 34, 0xffe0);
-    draw_text_color(left + 10, top + 7, dialogue_lines[id].line_one, 1, 0x0000);
-    draw_text_color(left + 10, top + 20, dialogue_lines[id].line_two, 1, 0x0000);
-    fill_rect(x - 5, top + 38, 10, 3, 0x0000);
-    fill_rect(x - 2, top + 41, 4, 3, 0x0000);
-}
-
-void zombie_host_upgrade(int selected, unsigned int flags, unsigned int ranks,
-                         int enhanced)
-{
-    static const char *enhanced_labels[10] = {
-        "FAST WALK", "MORE SHOTS", "FAST SHOOT", "LASER AIM",
-        "WOOD CHIPPER", "TIME STOP", "MORE LIFE", "BEAGLE BUDDY",
-        "MORE DAMAGE", "LAWN MOWER"
-    };
-    static const char *classic_labels[10] = {
-        "FAST WALKING", "MORE SHOTS", "FAST SHOOTING", "LASER AIM",
-        "MORE DIRECTIONS", "TIME STOP", "MORE LIFE", "FAST LIFE RESTORE",
-        "MORE DAMAGE", "GRENADES"
-    };
-    static const unsigned int codes[10] = {
-        2u, 4u, 8u, 16u, 32u, 64u, 128u, 256u, 512u, 1u
-    };
-    static const int enhanced_max_ranks[10] = { 5, 5, 5, 5, 5,
-                                                5, 5, 5, 5, 5 };
-    int i;
-    fill_rect(35, 102, 570, 275, 0x7820);
-    fill_rect(40, 107, 560, 265, 0x51e0);
-    draw_text(230, 115, "UPGRADES", 2);
-    for (i = 0; i < 10; i++) {
-        int col = i >= 5;
-        int row = i % 5;
-        int x = col ? 330 : 55;
-        int y = 150 + row * 31;
-        int rank = (int)((ranks >> (i * 3)) & 7u);
-        int max_rank = enhanced ? enhanced_max_ranks[i] : 1;
-        int owned = rank >= max_rank ||
-                    (max_rank == 1 && (flags & codes[i]) != 0);
-        if (i == selected) {
-            fill_rect(x - 3, y - 3, 256, 35, owned ? 0xf800 : 0x4208);
-        }
-        fill_rect(x, y, 250, 29, owned ? 0x7bef : 0x8c41);
-        draw_text(x + 8, y + (enhanced ? 7 : 9),
-                  enhanced ? enhanced_labels[i] : classic_labels[i],
-                  enhanced ? 2 : 1);
-        if (enhanced) {
-            draw_text(x + 195, y + 8, "R", 1);
-            draw_number(x + 204, y + 8, rank);
-            draw_text(x + 216, y + 8, "M", 1);
-            draw_number(x + 225, y + 8, max_rank);
-        }
+    fill_rect(left, top, width, height, 0x0000);
+    fill_rect(left + 2, top + 2, width - 4, height - 4, 0xffe0);
+    for (i = 0; i < count; i++) {
+        draw_text_color(left + 10, top + 8 + i * BUBBLE_ROW_HEIGHT, rows[i], 2,
+                        0x0000);
     }
-    draw_text(175, 345, "A SELECT", 2);
-    draw_text(295, 345, "B START CANCEL", 1);
+    fill_rect(x - 5, top + height, 10, 3, 0x0000);
+    fill_rect(x - 2, top + height + 3, 4, 3, 0x0000);
 }
 
 void zombie_host_mower(int x, int y, int direction)
@@ -1150,7 +1467,6 @@ void zombie_host_mower(int x, int y, int direction)
 void zombie_host_chipper(int x, int y, int direction)
 {
     draw_image(ASSET_CHIPPER, 0, 0, 64, 32, x - 32, y - 32, direction == 0);
-    fill_rect(direction ? x + 26 : x - 90, y - 27, 64, 1, 0xffe0);
 }
 
 void zombie_host_squirrel(int x, int y, int frame, int direction)
@@ -1165,19 +1481,32 @@ void zombie_host_bad_nut(int x, int y, int pulse)
     draw_image(ASSET_BAD_NUT, 0, 0, 16, 16, x - 8, y - 8, 0);
 }
 
-void zombie_host_pause(int selected)
+void zombie_host_pause(int selected, int upgrade_waiting)
 {
-    static const char *labels[2] = { "RESUME", "EXIT TO MAIN MENU" };
+    const char *labels[3];
+    int count = 0;
     int i;
-    fill_rect(175, 160, 290, 160, 0x0000);
-    draw_text(260, 178, "PAUSED", 2);
-    for (i = 0; i < 2; i++) {
-        int y = 225 + i * 37;
-        if (i == selected) fill_rect(195, y - 5, 250, 31, 0x4208);
-        draw_text(215, y, labels[i], i == 0 ? 2 : 1);
+    labels[count++] = "RESUME";
+    if (upgrade_waiting) labels[count++] = "CHOOSE UPGRADE";
+    labels[count++] = "EXIT TO MAIN MENU";
+    fill_rect(175, 150, 290, 190, 0x0000);
+    draw_text(260, 166, "PAUSED", 2);
+    for (i = 0; i < count; i++) {
+        int y = 205 + i * 34;
+        if (i == selected) fill_rect(195, y - 7, 250, 28, 0x4208);
+        /* The long final entry is set small so it fits the panel. */
+        if (i == count - 1) draw_text(215, y + 3, labels[i], 1);
+        else draw_text(215, y, labels[i], 2);
     }
-    draw_text(205, 298, "A SELECT", 1);
-    draw_text(305, 298, "START RESUME", 1);
+    draw_text(205, 318, "A SELECT", 1);
+    draw_text(305, 318, "START RESUME", 1);
+}
+
+/* Enhanced only: a cancelled level-up offer is kept until it is taken. */
+void zombie_host_upgrade_waiting(int unused)
+{
+    (void)unused;
+    draw_text_color(225, 25, "UPGRADE WAITING: PRESS START", 1, 0xffe0);
 }
 
 void zombie_host_game_over(int score, int selected)
@@ -1220,13 +1549,21 @@ void zombie_host_sound(int id)
     if (audio_active && sound_volume > 0 && global_volume > 0) audio_tone(id);
 }
 
+/* Tops the ring up to a fixed cushion, so playback keeps pace with the
+ * audio clock whatever the frame rate is. */
 void zombie_host_audio_pump(int unused)
 {
-    short buffer[1600];
-    int i, j, sample;
+    static short buffer[AUDIO_MAX_FRAMES * 2];
+    unsigned int queued = 0;
+    int i, j, frames, sample, volume;
     (void)unused;
     if (!audio_active) return;
-    for (i = 0; i < 800; i++) {
+    hwaudio_get_stats(NULL, NULL, &queued);
+    if (queued >= AUDIO_TARGET_FRAMES) return;
+    frames = AUDIO_TARGET_FRAMES - (int)queued;
+    if (frames > AUDIO_MAX_FRAMES) frames = AUDIO_MAX_FRAMES;
+    volume = sound_volume * global_volume;
+    for (i = 0; i < frames; i++) {
         sample = 0;
         for (j = 0; j < 4; j++) {
             if (tone_frames[j] > 0) {
@@ -1235,11 +1572,11 @@ void zombie_host_audio_pump(int unused)
                 tone_frames[j]--;
             }
         }
-        sample = sample * sound_volume * global_volume / 25;
         if (sample > 3000) sample = 3000;
         if (sample < -3000) sample = -3000;
+        sample = (sample + mix_waves()) * volume / 25;
         buffer[i * 2] = (short)sample;
         buffer[i * 2 + 1] = (short)sample;
     }
-    hwaudio_write(buffer, 800);
+    hwaudio_write(buffer, frames);
 }

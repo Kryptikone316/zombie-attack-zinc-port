@@ -13,7 +13,6 @@ import func zombie_host_set_mode (int): int
 import func zombie_host_keys (int): dword
 import func zombie_host_time_ms (int): dword
 import func zombie_host_sleep (int)
-import func zombie_host_background (int)
 import func zombie_host_yeti (int, int)
 import func zombie_host_farmer (int, int)
 import func zombie_host_laser (int, int, int, int)
@@ -27,9 +26,23 @@ import func zombie_host_wolf (int, int, int, int, int)
 import func zombie_host_dog (int, int, int, int, int, int, int)
 import func zombie_host_player_status (int, int, int, int, int, int, int)
 import func zombie_host_hud (int, int, int, int, int, int, int, int, int)
-import func zombie_host_upgrade (int, dword, dword, int)
+// Generic drawing and sample playback. Classic composes its own screen here.
+import func zombie_host_sprite (int, int, int, int, int, int, int, int)
+import func zombie_host_fill (int, int, int, int, int)
+import func zombie_host_text ([] char, int, int, int): int
+import func zombie_host_text_centered ([] char, int, int, int)
+import func zombie_host_number (int, int, int, int): int
+import func zombie_host_layer_reset (int)
+import func zombie_host_layer_stamp (int, int, int, int, int, int, int, int)
+import func zombie_host_layer_draw (int)
+import func zombie_host_layer_restore (int, int, int, int, int)
+import func zombie_host_layer_unclip (int)
+import func zombie_host_wave_play (int, int)
+import func zombie_host_wave_stop (int)
+import func zombie_host_wave_playing (int): int
 import func zombie_host_game_over (int, int)
-import func zombie_host_pause (int)
+import func zombie_host_pause (int, int)
+import func zombie_host_upgrade_waiting (int)
 import func zombie_host_mower (int, int, int)
 import func zombie_host_chipper (int, int, int)
 import func zombie_host_squirrel (int, int, int, int)
@@ -43,7 +56,11 @@ import func zombie_host_high_score_load (int): dword
 import func zombie_host_high_score_save (int, int)
 import func zombie_host_high_score_reset (int)
 import func zombie_host_settings_menu (int, int, int, int, int)
-import func zombie_host_help (int)
+// The 5x7 menu font.
+import func zombie_host_label ([] char, int, int, int)
+import func zombie_host_label_colour ([] char, int, int, int, int)
+import func zombie_host_label_number (int, int, int, int, int): int
+import func zombie_host_label_centered ([] char, int, int, int)
 import func zombie_host_dialogue (int, int, int)
 import func zombie_host_settings_load (int): dword
 import func zombie_host_settings_save (int, int, int, int)
@@ -64,6 +81,262 @@ equ screen game = 1
 equ screen settings = 2
 equ screen high scores = 3
 equ screen help = 4
+equ key dpad = 15:d
+equ key l1 = 64:d
+equ key r1 = 128:d
+
+equ help controls = 0
+equ help classic = 1
+equ help enhanced = 2
+equ help pages = 3
+
+// Asset slots; these match zombie_host.c.
+equ art farm = 0
+equ art commando = 1
+equ art zombie = 2
+equ art sky = 33
+equ art sunmoon = 34
+equ art coyote = 36
+equ art rabbit = 37
+equ art corpses = 38
+
+// Enemy types from here up move and draw themselves.
+equ enemy coyote = 11
+equ enemy rabbit = 12
+equ enemy unicorn = 9
+
+// The yeti. Times are ms.
+equ art yeti ally = 39
+equ history length = 8
+equ history step = 500
+equ history rewind = 6
+equ ally scene length = 2600
+equ ally fallen until = 700
+equ ally leap at = 1000
+equ ally strike at = 1600
+// What can strike the fatal blow, besides an enemy slot.
+equ blow by nothing = -1
+equ blow by wolf = -2
+equ blow by nut = -3
+equ blow by cow pie = -4
+equ blow by poison = -5
+equ colour frost = 44991
+equ colour frost edge = 10736
+
+// The unicorn's stare.
+equ stare chance = 25
+equ stare warning time = 900
+equ stare pull time = 1600
+equ stare rest = 25000
+equ stare pull speed = 45
+equ stare keep distance = 70
+equ colour hypnosis = 45727
+equ colour hypnosis edge = 20653
+
+// Corpse sheet cells, one per enemy type; the body lies "rise" above its y.
+equ corpse width = 80
+equ corpse height = 56
+equ corpse rise = 50
+equ max corpses = 64
+
+// Coyote tuning. Distances are pixels, speeds pixels a second, times ms.
+equ coyote walk speed = 70
+equ coyote chase boost = 22
+equ coyote leave speed = 150
+equ coyote guard distance = 70
+equ coyote muzzle reach = 24
+equ coyote feeding time = 2600
+// Most arrive hungry and head for a body first; the rest hunt for a while.
+equ coyote arrives hungry = 65
+equ coyote first hunger = 4000
+equ coyote hunger = 4000
+equ coyote bite wait = 900
+equ coyote rabbit bite = 12
+equ coyote first delay = 3000
+equ coyote interval = 8000
+equ coyote interval spread = 7000
+// FAIRNESS. Calling and breeding add bodies, never a faster rate of harm: all
+// coyotes share one bite gate against the commando, and all rabbits another.
+// At worst, together, that is about what one walker does by touching him.
+equ coyote pack bite gap = 1400
+equ rabbit pack bite gap = 2400
+
+// Each body eaten may call in another coyote: this chance, rising with every
+// night survived. A call can take the pack only one past its usual size, and
+// calls are well spaced, so a feeding pack cannot snowball.
+equ coyote call chance = 8
+equ coyote call per night = 3
+equ coyote call chance max = 25
+equ coyote call extra = 1
+// Whatever is called or born starts weaker than its caller or parent: this
+// percentage of their starting health and of their pace, and a bite one point
+// softer (never below 1). A summoned summoner passes that on again.
+equ summoned health = 75
+equ summoned pace = 90
+equ coyote call rest = 20000
+equ coyote hunting = 0
+equ coyote to meal = 1
+equ coyote feeding = 2
+equ coyote leaving = 3
+
+// Rabbit tuning.
+equ rabbit hop time = 260
+equ rabbit hop height = 14
+equ rabbit fear distance = 150
+equ rabbit bite wait = 1200
+equ rabbit field left = 30
+equ rabbit field right = 610
+equ rabbit field top = 345
+equ rabbit field bottom = 468
+equ rabbit first delay = 9000
+equ rabbit interval = 7000
+equ rabbit interval spread = 8000
+// Only this many arrive from outside the field. Breeding can add more, up to
+// the warren limit.
+equ max rabbits = 3
+equ max warren = 6
+equ rabbit breed check = 500
+equ rabbit breed reach = 64
+equ rabbit breed chance = 8
+equ rabbit parent wait = 15000
+equ rabbit newborn wait = 18000
+// No births this close to the commando, and the newborn cannot bite at once.
+equ rabbit breed clear = 100
+equ rabbit newborn harmless = 3000
+equ rabbit resting = 0
+equ rabbit hopping = 1
+equ colour shadow = 33664
+// Day and night each last this long in Enhanced.
+equ enhanced daytime = 30000
+
+// THE DIFFICULTY CURVE (Enhanced). The aim: early on the commando mows them
+// down; pressure then builds steadily, with no cliff, until he is overrun.
+//
+// The gap between arrivals is  start * halving / (halving + time played):
+// 2.2 s at first, half that after five minutes, a third after ten, and still
+// closing, down to the floor. The game has no end, so something must give.
+equ spawn start gap = 2200
+equ spawn halving time = 300000
+equ spawn gap floor = 250
+// A short lull in arrivals after each level-up, between one wave and the next.
+equ level breather = 3000
+// Enemies speed up with level only this far, and never past this speed, in
+// pixels a second. The commando walks at 100, more with Fast Walk.
+equ speed growth levels = 10
+equ enemy speed cap = 105
+// A zombie that has bitten waits this long before biting again.
+equ enemy bite gap = 550
+// A fighting chance: each level-up gives back this share of full health, and
+// while he is at half health or less, a new pickup is this likely to be health.
+equ level up heal = 25
+equ health mercy chance = 45
+
+// MORE LIFE also helps health pickups. Each rank makes a pickup heal a point
+// more. From rank 1, a pickup then also starts a slow regrowth, a point at a
+// time, which comes quicker and lasts longer with rank: 2 points over 5 s at
+// rank 1, up to 8 over 13 s at rank 5. Another pickup restarts it; it never
+// stacks. Times are ms.
+equ health pickup gain base = 5
+equ regrowth base time = 3000
+equ regrowth time per rank = 2000
+equ regrowth base gap = 2750
+equ regrowth gap per rank = 250
+equ regrowth flash = 300
+equ colour regrowth = 2016
+equ colour regrowth edge = 544
+
+// The other movers, in pixels a second. The piglets and the beagle move at
+// their written speeds. The wolf's written 110 would outrun the commando; it
+// actually moved at about this when speeds were rounded.
+equ pig stroll speed = 18
+equ pig flee speed = 75
+equ dog run speed = 95
+equ dog retreat speed = 130
+equ wolf run speed = 60
+equ wolf slowed speed = 32
+equ wolf leave speed = 90
+// How long each speech bubble stays up.
+equ dialogue duration = 3800
+
+// Farm helper tuning. Distances are pixels, times milliseconds.
+equ helper field top = 327
+equ helper field bottom = 475
+equ helper patience = 4000
+equ mower lane step = 6
+equ mower half width = 36
+equ mower base reach = 23
+equ mower reach per rank = 3
+equ mower base speed = 190
+equ mower speed per rank = 20
+equ mower base damage = 12
+equ mower damage per rank = 6
+equ mower damage per level = 2
+equ chipper left post = 90
+equ chipper right post = 550
+equ chipper spot step = 8
+equ chipper base range = 260
+equ chipper range per rank = 20
+equ chipper spread = 65
+equ chipper splinter base = 4
+equ chipper idle limit = 1200
+equ chipper spray duration = 140
+equ colour wood chip = 56784
+equ colour bark chip = 31105
+
+// Samples and mixer channels, as in s_audio.h.
+equ wave gun = 0
+equ wave zombie hit = 1
+equ wave groan = 2
+equ wave surround = 10
+equ channel surround = 0
+equ channel zombie = 1
+equ channel hit = 2
+equ channel player = 3
+
+// RGB565
+equ colour red = 63488
+equ colour white = 65535
+equ colour black = 0
+equ colour enhanced menu edge = 30752
+equ colour enhanced button = 35905
+equ colour enhanced owned = 31727
+equ colour panel = 20960
+equ colour panel edge = 8452
+equ colour tab = 16904
+equ colour green = 2016
+equ colour blue = 31
+equ colour menu border = 20736
+equ colour menu panel = 25056
+equ colour menu button = 35616
+equ colour menu text = 1951
+equ colour menu select = 65120
+equ colour menu disabled = 40179
+
+// Classic constants, from the supplied headers.
+equ classic stop = 0
+equ classic walk = 1
+equ classic shot = 2
+equ classic beg x = 20
+equ classic end x = 620
+equ classic beg y = 327
+equ classic end y = 480
+equ classic daytime = 60000
+equ classic shoot wait = 80
+equ classic warm decrease time = 250
+equ classic overload time = 2000
+equ classic warm max = 16
+equ classic stop frame time = 500
+equ classic walk frame time = 100
+equ classic shot frame time = 90
+equ classic zombie frame time = 150
+equ classic player move time = 10
+equ classic bullet step time = 4
+equ classic hit stun time = 70
+equ classic groan limit = 5000
+equ classic surround limit = 40000
+equ classic char width = 7
+// New rule; the source has no zombie attack.
+equ classic bite interval = 1000
 
 // The supplied game allocates room for 128 zombies. Keep that capacity in
 // Classic; Enhanced can use the same storage without changing its rules.
@@ -106,14 +379,19 @@ equ pig loss penalty = 25
 def player x: int
 def player y: int
 def player direction: int
+def player travel: int
+def player regrowth time: int
+def player regrowth tick: int
+def player regrowth glow: int
+def dog travel: int
+def wolf travel: int
+def pig travel: [max rescue pigs] int
 def player frame: int
 def player frame time: int
 def player shoot time: int
 def player gun warm: int
 def player gun warm time: int
 def player gun overload time: int
-def player gun warm max: int
-def player classic shooting: int
 def player life: int
 def player score: int
 def player level: int
@@ -168,6 +446,8 @@ def enhanced mode: int
 def quit requested: int
 def dialogue id: int
 def dialogue time: int
+// The second half of a two-part joke, waiting for the first to finish.
+def joke punchline: int
 def crow spotted: int
 def farm joke cooldown: int
 def wolf event seen: int
@@ -217,13 +497,28 @@ def zombie classic move x time: [max zombies] int
 def zombie classic move y time: [max zombies] int
 def zombie classic range y: [max zombies] int
 def zombie classic range attack: [max zombies] int
+def zombie classic dying: [max zombies] int
+def zombie classic hit x: [max zombies] int
+def zombie classic hit y: [max zombies] int
+def zombie classic bite time: [max zombies] int
+
+def classic player state: int
+def classic move x time: int
+def classic move y time: int
+def classic bullet time: int
+def classic env time: int
+def classic day number: int
+def classic night: int
+def classic groan time: int
+def classic surround time: int
+def menu art loaded: int
+def help page: int
 
 def bullet active: [max bullets] int
 def bullet x: [max bullets] int
 def bullet y: [max bullets] int
 def bullet direction: [max bullets] int
 def bullet damage: [max bullets] int
-def bullet move time: [max bullets] int
 
 def pickup active: [max pickups] int
 def pickup type: [max pickups] int
@@ -266,7 +561,10 @@ def pig carried index: int
 def wolf summoned: int
 def pig event cooldown: int
 
-def mower time: int
+def mower passes: int
+def mower pass serial: int
+def mower travel: int
+def mower wait: int
 def mower cooldown: int
 def mower x: int
 def mower y: int
@@ -277,6 +575,75 @@ def chipper x: int
 def chipper y: int
 def chipper direction: int
 def chipper shot time: int
+def chipper wait: int
+def chipper moves: int
+def chipper idle time: int
+def chipper volley serial: int
+def chipper spray time: int
+def chipper aim x: int
+def chipper aim y: int
+def plan x: int
+def plan y: int
+def plan direction: int
+def zombie mowed: [max zombies] int
+def zombie chipped: [max zombies] int
+// Rabbit and coyote state, by enemy slot.
+def zombie mood: [max zombies] int
+def zombie timer: [max zombies] int
+def zombie travel: [max zombies] int
+def zombie meal: [max zombies] int
+def zombie bite wait: [max zombies] int
+def zombie seen life: [max zombies] int
+def zombie rest: [max zombies] int
+def zombie hop x: [max zombies] int
+def zombie hop y: [max zombies] int
+def zombie hop from x: [max zombies] int
+def zombie hop from y: [max zombies] int
+def zombie breed wait: [max zombies] int
+// What a rabbit or coyote started with, to measure its summons against.
+def zombie born life: [max zombies] int
+// Percent of full pace: 100 unless it was summoned.
+def zombie pace: [max zombies] int
+def rabbit breed time: int
+def rabbit born: int
+def coyote bite gate: int
+def rabbit bite gate: int
+def coyote call wait: int
+def stare source: int
+def stare warning: int
+def stare pull: int
+def stare cooldown: int
+def stare travel: int
+def stare life seen: int
+def history x: [history length] int
+def history y: [history length] int
+def history life: [history length] int
+def history count: int
+def history time: int
+def fatal blow: int
+def ally rest: int
+def ally scene: int
+def ally struck: int
+def ally victim: int
+def ally hunting: int
+def ally hunt x: int
+def ally hunt y: int
+def ally fell x: int
+def ally fell y: int
+
+def corpse count: int
+def corpse serial: int
+def corpse type: [max corpses] int
+def corpse x: [max corpses] int
+def corpse y: [max corpses] int
+def corpse flip: [max corpses] int
+def corpse id: [max corpses] int
+
+def rabbit spawn time: int
+def rabbit spawn wait: int
+def coyote spawn time: int
+def coyote spawn wait: int
+def coyote sighted: int
 
 def squirrel active: int
 def squirrel x: int
@@ -321,12 +688,19 @@ func random number (limit: int): int
 	return ((random state >> 16) % limit):int
 end
 
+func key pressed (keys: dword, mask: dword): int
+	if (keys & mask) <> 0:d && (last keys & mask) == 0:d
+		return 1
+	end
+	return 0
+end
+
 func say dialogue (id: int)
 	if enhanced mode == 0 || dialogue enabled == 0 || dialogue time > 0
 		return
 	end
 	dialogue id = id
-	dialogue time = 2800
+	dialogue time = dialogue duration
 end
 
 func say dialogue trio (first: int, second: int, third: int)
@@ -404,7 +778,7 @@ func start ambient story
 	ambient story active = 1
 	ambient story step = 1
 	dialogue id = 87 + story * 3
-	dialogue time = 2800
+	dialogue time = dialogue duration
 	// Keep the two ambient systems from speaking back-to-back.
 	farm joke cooldown = 26000 + random number (18000)
 	scenery comment cooldown = 22000 + random number (12000)
@@ -414,6 +788,7 @@ func start ambient story
 end
 
 func update dialogue (elapsed: int)
+	def joke: int
 	if farm joke cooldown > 0
 		farm joke cooldown -= elapsed
 	end
@@ -437,11 +812,16 @@ func update dialogue (elapsed: int)
 		if dialogue time <= 0
 			dialogue time = 0
 			dialogue id = 0
-			if ambient story active <> 0
+			if joke punchline <> 0
+				// Taken in the same frame, so nothing can speak in between.
+				dialogue id = joke punchline
+				dialogue time = dialogue duration
+				joke punchline = 0
+			elsif ambient story active <> 0
 				if ambient story step < 3
 					++ambient story step
 					dialogue id = 87 + ambient story index * 3 + ambient story step - 1
-					dialogue time = 2800
+					dialogue time = dialogue duration
 				else
 					ambient story active = 0
 					ambient story step = 0
@@ -450,7 +830,7 @@ func update dialogue (elapsed: int)
 				if yeti distraction step < 3
 					++yeti distraction step
 					dialogue id = 186 + yeti distraction step - 1
-					dialogue time = 2800
+					dialogue time = dialogue duration
 				else
 					yeti distraction active = 0
 					yeti distraction step = 0
@@ -461,7 +841,13 @@ func update dialogue (elapsed: int)
 		if wolf event seen <> 0 && random number (4) == 0
 			say dialogue (78 + random number (6))
 		else
-			say dialogue (70 + random number (8))
+			// Lines 70-77 are four jokes, each a setup then its punchline.
+			// Only a setup may start one.
+			joke = random number (8) / 2
+			say dialogue (70 + joke * 2)
+			if dialogue enabled <> 0
+				joke punchline = 71 + joke * 2
+			end
 		end
 		farm joke cooldown = 24000 + random number (18000)
 		if director comment cooldown <= 0
@@ -567,6 +953,10 @@ func say enemy dialogue (enemy type: int)
 		else
 			say dialogue trio (23, 24, 69)
 		end
+	elsif enemy type == enemy coyote
+		say dialogue trio (190, 191, 192)
+	elsif enemy type == enemy rabbit
+		say dialogue trio (193, 194, 195)
 	else
 		say dialogue trio (23, 24, 69)
 	end
@@ -639,7 +1029,7 @@ func start yeti distraction
 	yeti x = 40 + random number (560)
 	yeti y = 280 + random number (45)
 	dialogue id = 186
-	dialogue time = 2800
+	dialogue time = dialogue duration
 	yeti distraction cooldown = 150000 + random number (90000)
 end
 
@@ -669,13 +1059,21 @@ func reset game
 	player x = 320
 	player y = 400
 	player direction = 1
+	player travel = 0
+	player regrowth time = 0
+	player regrowth tick = 0
+	player regrowth glow = 0
+	dog travel = 0
+	wolf travel = 0
+	pig travel[0] = 0
+	pig travel[1] = 0
+	pig travel[2] = 0
 	player frame = 0
 	player frame time = 0
 	player shoot time = 0
 	player gun warm = 0
 	player gun warm time = 0
 	player gun overload time = 0
-	player classic shooting = 0
 	player life = 20
 	player score = 0
 	player level = 1
@@ -684,18 +1082,8 @@ func reset game
 	player damage = 10
 	player shot delay = 90
 	player life max = 20
-	if enhanced mode == 0
-		// These are the original player's values. The source has no ammo
-		// counter; Classic therefore uses an unlimited warmed rifle.
-		player shot delay = 80
-		player ammo max = 0
-		player ammo = 0
-		player gun warm max = 16
-	else
-		player ammo max = 180
-		player ammo = player ammo max
-		player gun warm max = 0
-	end
+	player ammo max = 180
+	player ammo = player ammo max
 	player damage boost = 0
 	player damage boost time = 0
 	player speed boost time = 0
@@ -724,7 +1112,10 @@ func reset game
 	wolf summoned = 0
 	wolf vulnerable = 0
 	pig event cooldown = 0
-	mower time = 0
+	mower passes = 0
+	mower pass serial = 0
+	mower travel = 0
+	mower wait = 0
 	mower cooldown = 0
 	mower x = 0
 	mower y = 445
@@ -735,6 +1126,16 @@ func reset game
 	chipper y = 355
 	chipper direction = 1
 	chipper shot time = 0
+	chipper wait = 0
+	chipper moves = 0
+	chipper idle time = 0
+	chipper volley serial = 0
+	chipper spray time = 0
+	chipper aim x = 0
+	chipper aim y = 0
+	plan x = 320
+	plan y = 400
+	plan direction = 1
 	squirrel active = 0
 	squirrel x = squirrel hole x
 	squirrel y = squirrel hole y
@@ -756,9 +1157,38 @@ func reset game
 	dog cooldown time = 0
 	dog attack time = 0
 	dog hit time = 0
-	random state = 305419896:d
+	// Milliseconds since power-on, so each run differs. The device has no
+	// real-time clock, but the moment a run is started is never the same.
+	random state = zombie_host_time_ms (0)
 	dialogue id = 0
 	dialogue time = 0
+	joke punchline = 0
+	corpse count = 0
+	corpse serial = 0
+	rabbit spawn time = 0
+	rabbit spawn wait = rabbit first delay
+	coyote spawn time = 0
+	coyote spawn wait = coyote first delay
+	coyote sighted = 0
+	rabbit breed time = 0
+	rabbit born = 0
+	coyote bite gate = 0
+	rabbit bite gate = 0
+	coyote call wait = 0
+	stare source = -1
+	stare warning = 0
+	stare pull = 0
+	stare cooldown = 0
+	stare travel = 0
+	stare life seen = 0
+	history count = 0
+	history time = 0
+	fatal blow = blow by nothing
+	ally rest = 0
+	ally scene = 0
+	ally struck = 0
+	ally victim = blow by nothing
+	ally hunting = 0
 	crow spotted = 0
 	farm joke cooldown = 18000 + random number (12000)
 	wolf event seen = 0
@@ -801,7 +1231,6 @@ func reset game
 	while i < max bullets
 		bullet active[i] = 0
 		bullet damage[i] = 0
-		bullet move time[i] = 0
 		++i
 	end
 	i = 0
@@ -838,10 +1267,91 @@ func reset game
 		pig hit time[i] = 0
 		++i
 	end
+	// Classic then replaces what differs and sets up its own state.
+	if enhanced mode == 0
+		reset classic game
+	else
+		spawn interval = spawn start gap
+		zombie_host_layer_reset (art farm)
+	end
 end
 
-func spawn zombie
+///////////////////////////////////////////////////////////////////////////////
+// CLASSIC GAME
+//
+// A Zinc translation of the supplied source in Installer/ZombieAttack/Source.
+// Everything from here to the "ENHANCED GAME" banner is Classic only, and
+// nothing in it calls an Enhanced function. It shares the actor arrays with
+// Enhanced, but owns every rule that reads or writes them in a Classic run.
+//
+// Deliberate differences from the supplied source:
+//   1. Start pauses (with Resume / Exit to Main Menu).
+//   2. B or Start cancels the level-up menu.
+//   3. Zombies hurt the commando. The source has a life value and a life bar
+//      but never lowers it, so this rule is new; see "classic zombie bite".
+//   4. All three zombie types spawn. The source's rand_range(0,2) excludes its
+//      own upper bound, which left the third type unused.
+///////////////////////////////////////////////////////////////////////////////
+
+func reset classic game
 	def i = 0
+	// character_init_defaults()
+	player x = 400
+	player y = 400
+	classic player state = classic stop
+	classic move x time = 0
+	classic move y time = 0
+	classic bullet time = 0
+	classic env time = 0
+	classic day number = 1
+	classic night = 0
+	classic groan time = 0
+	// The source starts at the limit, so ambience is heard immediately.
+	classic surround time = classic surround limit
+	while i < max zombies
+		zombie classic dying[i] = 0
+		zombie classic hit x[i] = 0
+		zombie classic hit y[i] = 0
+		zombie classic bite time[i] = 0
+		++i
+	end
+	zombie_host_layer_reset (art farm)
+end
+
+// game_play_sound()
+func update classic ambience (elapsed: int)
+	classic groan time += elapsed
+	if classic groan time > classic groan limit
+		if zombie_host_wave_playing (channel zombie) == 0
+			zombie_host_wave_play (channel zombie, wave groan + random number (8))
+		end
+		classic groan time = 0
+	end
+	classic surround time += elapsed
+	if classic surround time > classic surround limit
+		zombie_host_wave_play (channel surround, wave surround + random number (3))
+		classic surround time = 0
+	end
+end
+
+// env_update()
+func update classic daytime (elapsed: int)
+	classic env time += elapsed
+	if classic env time > classic daytime
+		if classic night <> 0
+			classic night = 0
+			++classic day number
+		else
+			classic night = 1
+		end
+		classic env time = 0
+	end
+end
+
+// game_drop_zombie() and zombies_factory_init_zombie()
+func spawn classic zombie
+	def i = 0
+	def height = classic end y - classic beg y
 	def spawn y: int
 	while i < max zombies && zombie active[i] <> 0
 		++i
@@ -849,51 +1359,636 @@ func spawn zombie
 	if i == max zombies
 		return
 	end
+	spawn y = random number (height * 2 - 1)
+	if spawn y < height
+		zombie x[i] = classic beg x - 40
+		zombie direction[i] = 1
+	else
+		spawn y -= height
+		zombie x[i] = classic end x + 40
+		zombie direction[i] = 0
+	end
+	zombie y[i] = classic beg y + spawn y
 	zombie active[i] = 1
-	if enhanced mode == 0
-		spawn y = random number (305)
-		// Direct translation of game_drop_zombie() and
-		// zombies_factory_init_zombie(): three original humanoid classes,
-		// 20 life, randomized per-axis movement timing, and off-screen entry.
-		zombie type[i] = random number (3)
-		zombie mutation[i] = 0
-		zombie pig interest[i] = 0
-		zombie life[i] = 20
-		zombie speed[i] = 0
-		zombie armor[i] = 0
-		zombie contact damage[i] = 0
-		zombie classic move x[i] = 65 + random number (20)
-		zombie classic move y[i] = 65 + random number (20) + 25
-		zombie classic move x time[i] = 0
-		zombie classic move y time[i] = 0
-		zombie classic range y[i] = random number (320)
-		zombie classic range attack[i] = 2 + random number (5)
-		if spawn y < 153
-			zombie x[i] = 20 - 40
-			zombie direction[i] = 1
-		else
-			spawn y -= 153
-			zombie x[i] = 620 + 40
-			zombie direction[i] = 0
+	zombie type[i] = random number (3)
+	zombie life[i] = 20
+	zombie frame[i] = 0
+	zombie frame time[i] = 0
+	zombie hit time[i] = 0
+	// Milliseconds per pixel; the vertical pace is a third slower.
+	zombie classic move x[i] = 65 + random number (20)
+	zombie classic move y[i] = 65 + random number (20) + 25
+	zombie classic move x time[i] = 0
+	zombie classic move y time[i] = 0
+	zombie classic range y[i] = random number (classic end x / 2)
+	zombie classic range attack[i] = 2 + random number (5)
+	zombie classic dying[i] = 0
+	zombie classic bite time[i] = 0
+end
+
+func classic walk if free
+	if classic player state <> classic shot
+		classic player state = classic walk
+	end
+end
+
+// player_keydown() and player_keyup(). The source reacts to key edges, so a
+// direction that is merely still held does not restart walking after the gun
+// overheats.
+func update classic input (keys: dword)
+	if key pressed (keys, key left) <> 0
+		player direction = 0
+		classic walk if free
+	end
+	if key pressed (keys, key right) <> 0
+		player direction = 1
+		classic walk if free
+	end
+	if key pressed (keys, key up) <> 0
+		classic walk if free
+	end
+	if key pressed (keys, key down) <> 0
+		classic walk if free
+	end
+	if (keys & key dpad) == 0:d && classic player state == classic walk
+		classic player state = classic stop
+	end
+	if key pressed (keys, key a) <> 0
+		if player gun overload time == 0
+			classic player state = classic shot
+			player shoot time = 0
 		end
-		zombie y[i] = 327 + spawn y
-		zombie frame[i] = 0
-		zombie frame time[i] = 0
-		zombie hit time[i] = 0
-		zombie drop time[i] = 0
-		zombie flight time[i] = 0
+	elsif (keys & key a) == 0:d &&
+	      ((last keys & key a) <> 0:d || classic player state == classic shot)
+		// The second test also catches a release that happened in a menu.
+		if (keys & key dpad) <> 0:d
+			classic player state = classic walk
+		else
+			classic player state = classic stop
+		end
+	end
+end
+
+func classic frame count: int
+	if classic player state == classic shot
+		return 2
+	elsif classic player state == classic walk
+		return 8
+	end
+	return 3
+end
+
+func classic frame duration: int
+	if classic player state == classic shot
+		return classic shot frame time
+	elsif classic player state == classic walk
+		return classic walk frame time
+	end
+	return classic stop frame time
+end
+
+// bullets_add()
+func fire classic bullet
+	def i = 0
+	while i < max bullets && bullet active[i] <> 0
+		++i
+	end
+	if i == max bullets
 		return
 	end
+	bullet active[i] = 1
+	bullet direction[i] = player direction
+	if player direction == 0
+		bullet x[i] = player x - 20
+	else
+		bullet x[i] = player x + 20
+	end
+	bullet y[i] = player y
+end
+
+// player_update() and the player half of character_update()
+func update classic player (keys: dword, elapsed: int)
+	def duration: int
+	update classic input (keys)
+	if player gun overload time > 0
+		player gun overload time -= elapsed
+		if player gun overload time < 0
+			player gun overload time = 0
+		end
+	else
+		player gun warm time += elapsed
+		if player gun warm time > classic warm decrease time
+			player gun warm time -= classic warm decrease time
+			if player gun warm > 0
+				player gun warm -= 1
+			end
+		end
+	end
+	if classic player state == classic shot
+		player shoot time -= elapsed
+		if player shoot time <= 0 && player gun overload time == 0
+			if player gun warm >= classic warm max
+				player gun overload time = classic overload time
+				classic player state = classic stop
+			else
+				player shoot time = classic shoot wait
+				player gun warm += 1
+				fire classic bullet
+			end
+		end
+		// The gun sample restarts for as long as the trigger is held.
+		if player gun overload time == 0 &&
+		   zombie_host_wave_playing (channel player) == 0
+			zombie_host_wave_play (channel player, wave gun)
+		end
+	end
+	// Only the walking state moves; shooting roots the commando.
+	if classic player state == classic walk
+		classic move x time += elapsed
+		while classic move x time > classic player move time
+			classic move x time -= classic player move time
+			if (keys & key left) <> 0:d
+				player x -= 1
+			end
+			if (keys & key right) <> 0:d
+				player x += 1
+			end
+		end
+		classic move y time += elapsed
+		while classic move y time > classic player move time
+			classic move y time -= classic player move time
+			if (keys & key up) <> 0:d
+				player y -= 1
+			end
+			if (keys & key down) <> 0:d
+				player y += 1
+			end
+		end
+	end
+	duration = classic frame duration
+	player frame time += elapsed
+	while player frame time > duration
+		player frame time -= duration
+		++player frame
+		if player frame >= classic frame count
+			player frame = 0
+		end
+	end
+	if player frame >= classic frame count
+		player frame = 0
+	end
+	if player x < classic beg x
+		player x = classic beg x
+	end
+	if player x > classic end x
+		player x = classic end x
+	end
+	if player y < classic beg y
+		player y = classic beg y
+	end
+	if player y > classic end y
+		player y = classic end y
+	end
+	if classic player state <> classic shot
+		zombie_host_wave_stop (channel player)
+	end
+end
+
+// The bullet test at the top of zombie_update()
+func check classic bullet hit (b: int)
+	def j = 0
+	def dx: int
+	def dy: int
+	while j < max zombies && bullet active[b] <> 0
+		if zombie active[j] <> 0 && zombie classic dying[j] == 0
+			dx = absolute (zombie x[j] - bullet x[b])
+			dy = absolute (zombie y[j] - bullet y[b])
+			if dx < 4 && dy < 10
+				bullet active[b] = 0
+				zombie life[j] -= 10 - dy
+				player score += 10 - dy
+				if zombie life[j] < 1
+					zombie classic dying[j] = 1
+					zombie frame[j] = 0
+					zombie hit time[j] = 0
+					zombie_host_wave_play (channel hit, wave zombie hit)
+				else
+					zombie hit time[j] = classic hit stun time
+					zombie classic hit x[j] = bullet x[b] - 3
+					zombie classic hit y[j] = bullet y[b] - 46
+				end
+			end
+		end
+		++j
+	end
+end
+
+// bullets_update(): 2 px every 4 ms. The source renders far faster than this
+// device, so hits are tested after every step. Testing once per drawn frame
+// let bullets jump straight over the narrow hit window.
+func update classic bullets (elapsed: int)
+	def i: int
+	classic bullet time += elapsed
+	while classic bullet time > classic bullet step time
+		classic bullet time -= classic bullet step time
+		i = 0
+		while i < max bullets
+			if bullet active[i] <> 0
+				if bullet direction[i] == 0
+					bullet x[i] -= 2
+				else
+					bullet x[i] += 2
+				end
+				if bullet x[i] < 0 || bullet x[i] > 640
+					bullet active[i] = 0
+				else
+					check classic bullet hit (i)
+				end
+			end
+			++i
+		end
+	end
+end
+
+// NEW RULE (not in the source). A zombie that has closed to the distance at
+// which the source stops chasing costs 1 of the 20 life, at most once a second
+// for each zombie. A zombie stunned by a hit cannot bite.
+func classic zombie bite (i: int)
+	if zombie classic bite time[i] > 0 || player game over <> 0
+		return
+	end
+	if absolute (zombie x[i] - player x) > zombie classic range attack[i] ||
+	   absolute (zombie y[i] - player y) > zombie classic range attack[i]
+		return
+	end
+	zombie classic bite time[i] = classic bite interval
+	player life -= 1
+	if player life <= 0
+		player life = 0
+		player game over = 1
+		game over selection = 0
+		zombie_host_wave_stop (channel player)
+	end
+end
+
+// The rest of zombie_update() and the zombie half of character_update()
+func update classic zombie (i: int, elapsed: int)
+	def dist x: int
+	def dist y: int
+	def move x = 0
+	def move y = 0
+	if zombie classic bite time[i] > 0
+		zombie classic bite time[i] -= elapsed
+		if zombie classic bite time[i] < 0
+			zombie classic bite time[i] = 0
+		end
+	end
+	if zombie hit time[i] > 0
+		zombie hit time[i] -= elapsed
+		if zombie hit time[i] < 0
+			zombie hit time[i] = 0
+		end
+		return
+	end
+	dist x = absolute (zombie x[i] - player x)
+	dist y = absolute (zombie y[i] - player y)
+	if dist x > zombie classic range attack[i]
+		if player x < zombie x[i]
+			zombie direction[i] = 0
+			move x = -1
+		elsif player x > zombie x[i]
+			zombie direction[i] = 1
+			move x = 1
+		end
+	end
+	if dist y > zombie classic range attack[i] &&
+	   dist x < zombie classic range y[i]
+		if player y < zombie y[i]
+			move y = -1
+		elsif player y > zombie y[i]
+			move y = 1
+		end
+	end
+	zombie classic move x time[i] += elapsed
+	while zombie classic move x time[i] > zombie classic move x[i]
+		zombie classic move x time[i] -= zombie classic move x[i]
+		zombie x[i] += move x
+	end
+	zombie classic move y time[i] += elapsed
+	while zombie classic move y time[i] > zombie classic move y[i]
+		zombie classic move y time[i] -= zombie classic move y[i]
+		zombie y[i] += move y
+	end
+	zombie frame time[i] += elapsed
+	while zombie frame time[i] > classic zombie frame time
+		zombie frame time[i] -= classic zombie frame time
+		zombie frame[i] = (zombie frame[i] + 1) % 2
+	end
+	classic zombie bite (i)
+end
+
+// Walking frames are 48 px wide. The 84 px dying frames sit on the row below.
+// The original sheet faces left, so right-facing zombies are mirrored.
+func classic zombie sx (i: int): int
+	if zombie classic dying[i] <> 0
+		return zombie frame[i] * 84
+	end
+	return zombie frame[i] * 48
+end
+
+func classic zombie sy (i: int): int
+	if zombie classic dying[i] <> 0
+		return zombie type[i] * 146 + 73
+	end
+	return zombie type[i] * 146
+end
+
+func classic zombie width (i: int): int
+	if zombie classic dying[i] <> 0
+		return 84
+	end
+	return 48
+end
+
+// Three dying frames, then the body is stamped on the field for good, as the
+// source does with its "graveyard" surface.
+func update classic dying zombie (i: int, elapsed: int)
+	def width: int
+	zombie frame time[i] += elapsed
+	while zombie frame time[i] > classic zombie frame time && zombie frame[i] < 3
+		zombie frame time[i] -= classic zombie frame time
+		++zombie frame[i]
+	end
+	if zombie frame[i] >= 3
+		zombie frame[i] = 2
+		width = classic zombie width (i)
+		zombie_host_layer_stamp (art zombie, classic zombie sx (i),
+			classic zombie sy (i), width, 73, zombie x[i] - width / 2,
+			zombie y[i] - 73, zombie direction[i])
+		zombie active[i] = 0
+		zombie classic dying[i] = 0
+	end
+end
+
+func update classic zombies (elapsed: int)
+	def i = 0
+	while i < max zombies
+		if zombie active[i] <> 0
+			if zombie classic dying[i] <> 0
+				update classic dying zombie (i, elapsed)
+			else
+				update classic zombie (i, elapsed)
+			end
+		end
+		++i
+	end
+end
+
+// player_upgrade() only records a one-time flag. No rule in the supplied
+// source ever reads it, so a Classic upgrade changes nothing else.
+func apply classic upgrade
+	upgrade ranks += (1:d << (upgrade selection * 3))
+	upgrade mask |= upgrade code (upgrade selection)
+	upgrade pending = 0
+	upgrade menu = 0
+end
+
+// One frame of game_play(), in the source's order.
+func update classic game (keys: dword, elapsed: int)
+	if player score > player next level
+		player level += 1
+		player next level *= 2
+		if upgrades remain <> 0
+			upgrade pending = 1
+			upgrade menu = 1
+			return
+		end
+	end
+	update classic ambience (elapsed)
+	update classic daytime (elapsed)
+	update classic player (keys, elapsed)
+	update classic bullets (elapsed)
+	spawn time += elapsed
+	if spawn time > spawn interval
+		spawn time -= spawn interval
+		spawn classic zombie
+		// 4 per mille faster per zombie. The source truncates the result,
+		// which rounds the amount removed up.
+		spawn interval -= (spawn interval * 4 + 999) / 1000
+		if spawn interval < 1
+			spawn interval = 1
+		end
+	end
+	update classic zombies (elapsed)
+end
+
+func draw classic zombie (i: int)
+	def width = classic zombie width (i)
+	zombie_host_sprite (art zombie, classic zombie sx (i), classic zombie sy (i),
+		width, 73, zombie x[i] - width / 2, zombie y[i] - 73,
+		zombie direction[i])
+	if zombie hit time[i] > 0 && zombie classic dying[i] == 0
+		zombie_host_fill (zombie classic hit x[i] - 3,
+			zombie classic hit y[i] - 3, 5, 5, colour red)
+	end
+end
+
+func draw classic player
+	def width = 48
+	def row = 73
+	def flip = 0
+	if classic player state == classic shot
+		width = 57
+		row = 146
+	elsif classic player state == classic walk
+		row = 0
+	end
+	// The commando sheet faces right.
+	if player direction == 0
+		flip = 1
+	end
+	zombie_host_sprite (art commando, player frame * width, row, width, 73,
+		player x - width / 2, player y - 73, flip)
+end
+
+func digit count (value: int): int
+	def count = 1
+	def rest = value
+	while rest >= 10
+		rest /= 10
+		++count
+	end
+	return count
+end
+
+// hud_draw() and hud_update_info(): blue by day, green by night.
+func draw classic hud
+	def colour = colour blue
+	def gun colour: int
+	def chars: int
+	def x: int
+	if classic night <> 0
+		colour = colour green
+	end
+	// "Day: " + ", Level: " + ", Experience: " + " / " is 31 characters.
+	chars = 31 + digit count (classic day number) + digit count (player level) +
+		digit count (player score) + digit count (player next level)
+	if classic night <> 0
+		chars += 2
+	end
+	x = 640 - (chars * classic char width + 1) - 2
+	if classic night <> 0
+		x = zombie_host_text ("Night: ", x, 2, colour)
+	else
+		x = zombie_host_text ("Day: ", x, 2, colour)
+	end
+	x = zombie_host_number (classic day number, x, 2, colour)
+	x = zombie_host_text (", Level: ", x, 2, colour)
+	x = zombie_host_number (player level, x, 2, colour)
+	x = zombie_host_text (", Experience: ", x, 2, colour)
+	x = zombie_host_number (player score, x, 2, colour)
+	x = zombie_host_text (" / ", x, 2, colour)
+	zombie_host_number (player next level, x, 2, colour)
+	zombie_host_text ("Life:", 402, 19, colour)
+	zombie_host_fill (436, 19, 200 * player life / player life max, 15, colour)
+	gun colour = colour
+	if player gun overload time > 0
+		gun colour = colour red
+	end
+	zombie_host_text ("Gun warm:", 374, 36, gun colour)
+	zombie_host_fill (436, 36, 200 * player gun warm / classic warm max, 15,
+		gun colour)
+end
+
+// The source's wording, without its keyboard hints.
+func draw classic upgrade label (option: int, x: int, y: int, colour: int)
+	if option == 0
+		zombie_host_text_centered ("Fast walking", x, y, colour)
+	elsif option == 1
+		zombie_host_text_centered ("More shoots before warm", x, y, colour)
+	elsif option == 2
+		zombie_host_text_centered ("Fast shooting", x, y, colour)
+	elsif option == 3
+		zombie_host_text_centered ("Laser aim", x, y, colour)
+	elsif option == 4
+		zombie_host_text_centered ("Shoots in more directions", x, y, colour)
+	elsif option == 5
+		zombie_host_text_centered ("Freeze time for 5 seconds", x, y, colour)
+	elsif option == 6
+		zombie_host_text_centered ("More life", x, y, colour)
+	elsif option == 7
+		zombie_host_text_centered ("Faster live restore", x, y, colour)
+	elsif option == 8
+		zombie_host_text_centered ("Bullets give more damages", x, y, colour)
+	else
+		zombie_host_text_centered ("Throw Granades", x, y, colour)
+	end
+end
+
+// advance_draw_menu()
+func draw classic upgrade menu
+	def i = 0
+	def x: int
+	def y: int
+	def owned: int
+	def text colour: int
+	zombie_host_fill (35, 102, 570, 275, colour menu border)
+	zombie_host_fill (40, 107, 560, 265, colour menu panel)
+	zombie_host_text_centered ("You have advance to next level, choose one upgrade:",
+		340, 109, colour menu text)
+	while i < max upgrades
+		x = 58
+		if i >= 5
+			x = 323
+		end
+		y = 142 + (i % 5) * 45
+		owned = 0
+		if upgrade rank (i) >= upgrade max rank (i)
+			owned = 1
+		end
+		if i == upgrade selection
+			if owned <> 0
+				zombie_host_fill (x - 4, y - 4, 258, 38, colour red)
+			else
+				zombie_host_fill (x - 4, y - 4, 258, 38, colour menu select)
+			end
+		end
+		zombie_host_fill (x, y, 250, 30, colour menu button)
+		text colour = colour menu text
+		if owned <> 0
+			text colour = colour menu disabled
+		elsif i == upgrade selection
+			text colour = colour menu select
+		end
+		draw classic upgrade label (i, x + 125, y + 7, text colour)
+		++i
+	end
+	zombie_host_text_centered ("B or Start: cancel", 320, 357, colour menu text)
+end
+
+// env_draw_bg() and game_redraw()
+func draw classic game
+	def i = 0
+	zombie_host_sprite (art sky, 0, classic night * 205, 640, 205, 0, 0, 0)
+	zombie_host_sprite (art sunmoon, 0, classic night * 151, 151, 151,
+		400 * classic env time / classic daytime - 130,
+		250 * classic env time / classic daytime - 130, 0)
+	// The farm, with every fallen zombie stamped on it.
+	zombie_host_layer_draw (0)
+	while i < max zombies
+		if zombie active[i] <> 0 && zombie y[i] < player y
+			draw classic zombie (i)
+		end
+		++i
+	end
+	draw classic player
+	i = 0
+	while i < max zombies
+		if zombie active[i] <> 0 && zombie y[i] >= player y
+			draw classic zombie (i)
+		end
+		++i
+	end
+	i = 0
+	while i < max bullets
+		if bullet active[i] <> 0
+			zombie_host_bullet (bullet x[i], bullet y[i], bullet direction[i])
+		end
+		++i
+	end
+	draw classic hud
+end
+
+///////////////////////////////////////////////////////////////////////////////
+// ENHANCED GAME
+//
+// Everything below, up to the "SHARED SHELL" banner, is Enhanced only. So are
+// the dialogue and easter-egg functions near the top of the file.
+///////////////////////////////////////////////////////////////////////////////
+
+func spawn enhanced zombie
+	def i = 0
+	while i < max zombies && zombie active[i] <> 0
+		++i
+	end
+	if i == max zombies
+		return
+	end
+	zombie active[i] = 1
+	zombie mowed[i] = 0
+	zombie chipped[i] = 0
+	zombie travel[i] = 0
 	def roll = random number (10000)
+	def pace level = player level
+	if pace level > speed growth levels
+		pace level = speed growth levels
+	end
 	def rare = player level / 3
 	if rare > 4
 		rare = 4
 	end
-	// Classic keeps the original three humanoid classes. Enhanced adds the
-	// farm, aerial, and mutation families with level-scaled rarity.
-	if enhanced mode == 0
-		zombie type[i] = random number (3)
-	elsif player level >= 3 && random number (100) < rare
+	// The farm, aerial, and mutation families have level-scaled rarity.
+	if player level >= 3 && random number (100) < rare
 		zombie type[i] = 9
 	elsif player level >= 2 && random number (100) < rare * 2
 		zombie type[i] = 8
@@ -922,10 +2017,10 @@ func spawn zombie
 	else
 		zombie type[i] = 10
 	end
-	if enhanced mode <> 0 && zombie type[i] == 10 && crow spotted == 0
+	if zombie type[i] == 10 && crow spotted == 0
 		crow spotted = 1
 		say dialogue (23)
-	elsif enhanced mode <> 0 && zombie type[i] == 9
+	elsif zombie type[i] == 9
 		say dialogue (20 + random number (3))
 	end
 	zombie mutation[i] = 0
@@ -937,7 +2032,7 @@ func spawn zombie
 	elsif random number (100) < 12
 		zombie pig interest[i] = 1
 	end
-	if enhanced mode <> 0 && zombie type[i] <> 10 && random number (100) < 12 + player level
+	if zombie type[i] <> 10 && random number (100) < 12 + player level
 		if zombie type[i] == 0 || zombie type[i] == 4 || zombie type[i] == 6 || zombie type[i] == 8
 			zombie mutation[i] = 1
 		elsif zombie type[i] == 1 || zombie type[i] == 3 || zombie type[i] == 5
@@ -949,67 +2044,67 @@ func spawn zombie
 	if zombie type[i] == 0
 		// Walker: the common, moderate baseline enemy.
 		zombie life[i] = 18 + player level * 2 + player damage
-		zombie speed[i] = 40 + player level * 2
+		zombie speed[i] = 40 + pace level * 2
 		zombie armor[i] = 0
 		zombie contact damage[i] = 1
 	elsif zombie type[i] == 1
 		// Feral: faster, but less durable than the walker.
 		zombie life[i] = 14 + player level * 2 + player damage
-		zombie speed[i] = 60 + player level * 2
+		zombie speed[i] = 60 + pace level * 2
 		zombie armor[i] = 0
 		zombie contact damage[i] = 1
 	elsif zombie type[i] == 2
 		// Heavy: the tank baseline.
 		zombie life[i] = 48 + player level * 4 + player damage * 2
-		zombie speed[i] = 24 + player level
+		zombie speed[i] = 24 + pace level
 		zombie armor[i] = 1
 		zombie contact damage[i] = 2
 	elsif zombie type[i] == 3
 		// Chicken: a small, fast nuisance enemy.
 		zombie life[i] = 10 + player level + player damage / 2
-		zombie speed[i] = 90 + player level * 2
+		zombie speed[i] = 90 + pace level * 2
 		zombie armor[i] = 0
 		zombie contact damage[i] = 1
 	elsif zombie type[i] == 4
 		// Pig: a compact bruiser between the chicken and larger animals.
 		zombie life[i] = 30 + player level * 3 + player damage
-		zombie speed[i] = 38 + player level
+		zombie speed[i] = 38 + pace level
 		zombie armor[i] = 0
 		zombie contact damage[i] = 2
 	elsif zombie type[i] == 5
 		// Sheep: slower and sturdier than a pig, but below a cow.
 		zombie life[i] = 44 + player level * 4 + player damage
-		zombie speed[i] = 30 + player level
+		zombie speed[i] = 30 + pace level
 		zombie armor[i] = 1
 		zombie contact damage[i] = 2
 	elsif zombie type[i] == 6
 		// Goat: lighter than a sheep, but more mobile and aggressive.
 		zombie life[i] = 52 + player level * 4 + player damage
-		zombie speed[i] = 48 + player level
+		zombie speed[i] = 48 + pace level
 		zombie armor[i] = 1
 		zombie contact damage[i] = 2
 	elsif zombie type[i] == 7
 		// Cow: the largest farm-animal tank.
 		zombie life[i] = 80 + player level * 5 + player damage * 2
-		zombie speed[i] = 18 + player level
+		zombie speed[i] = 18 + pace level
 		zombie armor[i] = 2
 		zombie contact damage[i] = 3
 	elsif zombie type[i] == 8
 		// Llama: uncommon, durable, and more mobile than a cow.
 		zombie life[i] = 66 + player level * 4 + player damage
-		zombie speed[i] = 34 + player level
+		zombie speed[i] = 34 + pace level
 		zombie armor[i] = 1
 		zombie contact damage[i] = 3
 	elsif zombie type[i] == 9
 		// Unicorn: exceedingly rare elite animal.
 		zombie life[i] = 115 + player level * 6 + player damage * 3
-		zombie speed[i] = 42 + player level
+		zombie speed[i] = 42 + pace level
 		zombie armor[i] = 3
 		zombie contact damage[i] = 4
 	else
 		// Crow: aerial nuisance; weak, but it weaves through nearby space.
 		zombie life[i] = 8 + player level
-		zombie speed[i] = 78 + player level
+		zombie speed[i] = 78 + pace level
 		zombie armor[i] = 0
 		zombie contact damage[i] = 1
 	end
@@ -1031,6 +2126,9 @@ func spawn zombie
 			zombie armor[i] += 2
 		end
 	end
+	if zombie speed[i] > enemy speed cap
+		zombie speed[i] = enemy speed cap
+	end
 	if (random number (2)) == 0
 		zombie x[i] = 24
 		zombie direction[i] = 1
@@ -1044,6 +2142,9 @@ func spawn zombie
 	zombie hit time[i] = 0
 	zombie drop time[i] = 2500 + random number (2500)
 	zombie flight time[i] = random number (1000)
+	if zombie type[i] == enemy unicorn
+		try stare (i)
+	end
 end
 
 func player attack damage: int
@@ -1091,7 +2192,10 @@ func spawn pickup
 	// Ammo is common enough to sustain ordinary rifle use and becomes
 	// guaranteed while reserves are low. Enhanced survival should not hinge on
 	// one favorable drop roll.
-	if player ammo <= player ammo max / 3 || roll < 55
+	if player life <= player life max / 2 && player ammo > player ammo max / 6 &&
+	   random number (100) < health mercy chance
+		pickup type[i] = pickup health
+	elsif player ammo <= player ammo max / 3 || roll < 55
 		pickup type[i] = pickup ammo
 	elsif roll < 75
 		pickup type[i] = pickup health
@@ -1108,6 +2212,78 @@ func spawn pickup
 	pickup pulse[i] = 0
 end
 
+func health pickup gain: int
+	return health pickup gain base + upgrade rank (6)
+end
+
+func regrowth gap: int
+	return regrowth base gap - upgrade rank (6) * regrowth gap per rank
+end
+
+// Called when a health pickup is taken.
+func start regrowth
+	def rank: int
+	rank = upgrade rank (6)
+	if rank == 0
+		return
+	end
+	if player regrowth time == 0
+		player regrowth tick = regrowth gap
+	end
+	player regrowth time = regrowth base time + rank * regrowth time per rank
+end
+
+// It heals, but it cannot bring back the dead.
+func update regrowth (elapsed: int)
+	if player regrowth glow > 0
+		player regrowth glow -= elapsed
+	end
+	if player regrowth time <= 0
+		return
+	end
+	player regrowth time -= elapsed
+	player regrowth tick -= elapsed
+	if player regrowth tick <= 0
+		player regrowth tick += regrowth gap
+		if player life > 0 && player life < player life max
+			player life += 1
+			player regrowth glow = regrowth flash
+		end
+	end
+	if player regrowth time <= 0
+		player regrowth time = 0
+		player regrowth tick = 0
+	end
+end
+
+// While regrowth runs, small green crosses rise beside the commando. One grows
+// for a moment each time a point comes back.
+func draw regrowth
+	def k = 0
+	def rise: int
+	def x: int
+	def y: int
+	def size: int
+	if player regrowth time == 0
+		return
+	end
+	while k < 2
+		// The time left counts down, so a falling remainder carries them up.
+		rise = (player regrowth time / 45 + k * 18) % 36
+		x = player x + 22 - k * 46
+		y = player y - 62 + rise
+		size = 3
+		if player regrowth glow > 0
+			size = 5
+		end
+		zombie_host_fill (x - 2, y - size - 1, 5, size * 2 + 3, colour regrowth edge)
+		zombie_host_fill (x - size - 1, y - 2, size * 2 + 3, 5, colour regrowth edge)
+		zombie_host_fill (x - 1, y - size, 3, size * 2 + 1, colour regrowth)
+		zombie_host_fill (x - size, y - 1, size * 2 + 1, 3, colour regrowth)
+		++k
+	end
+end
+
 func update pickups (elapsed: int)
 	def i = 0
 	def dx: int
@@ -1117,11 +2293,8 @@ func update pickups (elapsed: int)
 		player poison tick time -= elapsed
 		if player poison tick time <= 0
 			player poison tick time += 1000
-			player life -= 1
 			zombie_host_sound (2)
-			if player life <= 0
-				player game over = 1
-			end
+			harm commando (1, blow by poison)
 		end
 		if player poison time <= 0
 			player poison time = 0
@@ -1165,10 +2338,11 @@ func update pickups (elapsed: int)
 				if dx < 24 && dy < 30
 					if pickup type[i] == pickup health
 						if player life < player life max
-							player life += 5
+							player life += health pickup gain
 							if player life > player life max
 								player life = player life max
 							end
+							start regrowth
 							pickup active[i] = 0
 							zombie_host_sound (3)
 							say pickup dialogue (pickup type[i])
@@ -1236,18 +2410,1097 @@ func update cow pies (elapsed: int)
 				dx = absolute (cow pie x[i] - player x)
 				dy = absolute (cow pie y[i] - player y)
 				if dx < 20 && dy < 18
-					player life -= 2
 					cow pie active[i] = 0
 					zombie_host_sound (2)
 					say damage dialogue (2)
-					if player life <= 0
-						player game over = 1
-					end
+					harm commando (2, blow by cow pie)
 				end
 			end
 		end
 		++i
 	end
+end
+
+///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+// THE YETI (Enhanced, comes with Time Stop)
+//
+// A nod to Discworld, whose yeti can save their place in time and, dying, go
+// back to it knowing what was about to kill them. Here a yeti does that for
+// the commando: it takes the blow that would have killed him, and time winds
+// him back to where he stood a few seconds before, as he was then. Time stands
+// still while he gets clear, and the yeti, knowing what is coming, pounces on
+// whatever struck the blow. It then needs a long rest.
+///////////////////////////////////////////////////////////////////////////////
+
+// Every Enhanced source of harm to the commando comes through here, so that the
+// one that would have finished him is known. "blow" is an enemy slot, or one of
+// the "blow by" codes.
+func harm commando (amount: int, blow: int)
+	if player life > 0 && player life <= amount
+		fatal blow = blow
+	end
+	player life -= amount
+	if player life <= 0
+		player game over = 1
+	end
+end
+
+func ally rest time (rank: int): int
+	if rank <= 1
+		return 150000
+	elsif rank == 2
+		return 130000
+	elsif rank == 3
+		return 110000
+	elsif rank == 4
+		return 90000
+	end
+	return 75000
+end
+
+// The least health he can be wound back to, so that one rescue is never
+// followed at once by the death it was meant to prevent.
+func ally floor health (rank: int): int
+	def health: int
+	health = player life max * (25 + 5 * (rank - 1)) / 100
+	if health < 1
+		return 1
+	end
+	return health
+end
+
+// Where he has been, newest first, every half second.
+func record history (elapsed: int)
+	def n: int
+	history time += elapsed
+	if history time < history step || player life <= 0
+		return
+	end
+	history time = 0
+	n = history length - 1
+	while n > 0
+		history x[n] = history x[n - 1]
+		history y[n] = history y[n - 1]
+		history life[n] = history life[n - 1]
+		--n
+	end
+	history x[0] = player x
+	history y[0] = player y
+	history life[0] = player life
+	if history count < history length
+		++history count
+	end
+end
+
+func clear hazards near (x: int, y: int)
+	def i = 0
+	while i < max cow pies
+		if cow pie active[i] <> 0 && absolute (cow pie x[i] - x) < 48 &&
+		   absolute (cow pie y[i] - y) < 40
+			cow pie active[i] = 0
+		end
+		++i
+	end
+	i = 0
+	while i < max squirrel nuts
+		squirrel nut active[i] = 0
+		++i
+	end
+end
+
+// Called when a frame ends with the commando dead. Returns 1 if he is not.
+func try yeti save: int
+	def rank: int
+	def back: int
+	def health: int
+	rank = upgrade rank (5)
+	if player game over == 0 || rank == 0 || ally rest > 0
+		return 0
+	end
+	ally fell x = player x
+	ally fell y = player y
+	// His place of about three seconds ago, or the oldest known.
+	back = history rewind
+	if back > history count - 1
+		back = history count - 1
+	end
+	health = 0
+	if back >= 0
+		player x = history x[back]
+		player y = history y[back]
+		health = history life[back]
+	end
+	if health < ally floor health (rank)
+		health = ally floor health (rank)
+	end
+	if health > player life max
+		health = player life max
+	end
+	player life = health
+	player game over = 0
+	player poison time = 0
+	player poison tick time = 0
+	player cripple time = 0
+	release stare
+	clear hazards near (player x, player y)
+	history count = 0
+	history time = 0
+	if time stop time < ally scene length
+		time stop time = ally scene length
+	end
+	ally rest = ally rest time (rank)
+	ally scene = ally scene length
+	ally struck = 0
+	ally victim = fatal blow
+	ally hunting = 0
+	if ally victim >= 0
+		if zombie active[ally victim] <> 0
+			ally hunting = 1
+			ally hunt x = zombie x[ally victim]
+			ally hunt y = zombie y[ally victim]
+		end
+	elsif ally victim == blow by wolf && wolf active <> 0
+		ally hunting = 1
+		ally hunt x = wolf x
+		ally hunt y = wolf y
+	end
+	fatal blow = blow by nothing
+	zombie_host_sound (3)
+	say dialogue trio (200, 201, 202)
+	return 1
+end
+
+// The pounce lands.
+func ally strike
+	ally struck = 1
+	if ally victim >= 0
+		// Time is stopped, so the right one is still where it was.
+		if zombie active[ally victim] <> 0 &&
+		   absolute (zombie x[ally victim] - ally hunt x) < 40 &&
+		   absolute (zombie y[ally victim] - ally hunt y) < 40
+			kill zombie (ally victim)
+			zombie_host_sound (1)
+		end
+	elsif ally victim == blow by wolf
+		// The wolf still cannot be hurt until the piglets are safe, but it
+		// can be seen off.
+		wolf leaving = 1
+		wolf hit time = 400
+		zombie_host_sound (1)
+	elsif ally victim == blow by nut && squirrel active <> 0
+		send squirrel home
+	end
+end
+
+func update ally (elapsed: int)
+	def rank: int
+	rank = upgrade rank (5)
+	if ally rest > 0
+		ally rest -= elapsed
+		// A new rank shortens a rest already under way.
+		if rank > 0 && ally rest > ally rest time (rank)
+			ally rest = ally rest time (rank)
+		end
+		if ally rest < 0
+			ally rest = 0
+		end
+	end
+	if ally scene > 0
+		ally scene -= elapsed
+		if ally struck == 0 && ally scene length - ally scene >= ally strike at
+			ally strike
+		end
+		if ally scene < 0
+			ally scene = 0
+		end
+	end
+end
+
+func draw frost (x: int, y: int, phase: int)
+	def colour = colour frost
+	if phase % 2 <> 0
+		colour = colour white
+	end
+	zombie_host_fill (x - 2, y - 4, 5, 9, colour frost edge)
+	zombie_host_fill (x - 4, y - 2, 9, 5, colour frost edge)
+	zombie_host_fill (x - 1, y - 3, 3, 7, colour)
+	zombie_host_fill (x - 3, y - 1, 7, 3, colour)
+end
+
+// Frames: 0 standing, 1 fallen, 2 pouncing. The art faces right.
+func draw yeti (frame: int, x: int, y: int, facing left: int)
+	zombie_host_sprite (art yeti ally, frame * 88, 0, 88, 76, x - 44, y - 76,
+		facing left)
+end
+
+// The rescue, in order: the yeti lies where the commando fell; it is back
+// beside him; it leaps on the killer; it fades.
+func draw ally
+	def t: int
+	def k = 1
+	def stand x: int
+	def final x: int
+	def final y: int
+	def flip = 0
+	def along: int
+	def x: int
+	def y: int
+	if ally scene == 0
+		return
+	end
+	t = ally scene length - ally scene
+	stand x = player x - 56
+	if ally hunting <> 0
+		if ally hunt x < player x
+			stand x = player x + 56
+			flip = 1
+		end
+	elsif player x < 320
+		stand x = player x + 56
+		flip = 1
+	end
+	if t < ally fallen until
+		if t < ally fallen until - 220 || (t / 55) % 2 == 0
+			draw yeti (1, ally fell x, ally fell y, 0)
+		end
+		// Time running back from where he fell to where he was.
+		while k <= 7
+			along = (t / 5 + k * 18) % 130
+			if along <= 100
+				draw frost (ally fell x + (player x - ally fell x) * along / 100,
+					ally fell y - 36 + (player y - ally fell y) * along / 100, k + t / 90)
+			end
+			++k
+		end
+		return
+	end
+	if t < ally leap at || (ally hunting == 0 && t < ally strike at)
+		if t > ally fallen until + 150 || (t / 40) % 2 == 0
+			draw yeti (0, stand x, player y, flip)
+		end
+		return
+	end
+	if ally hunting <> 0 && t < ally strike at
+		along = (t - ally leap at) * 100 / (ally strike at - ally leap at)
+		x = stand x + (ally hunt x - stand x) * along / 100
+		y = player y + (ally hunt y - player y) * along / 100 -
+			along * (100 - along) / 40
+		draw yeti (2, x, y, flip)
+		return
+	end
+	final x = stand x
+	final y = player y
+	if ally hunting <> 0
+		final x = ally hunt x
+		final y = ally hunt y
+	end
+	if ally scene > 500 || (ally scene / 60) % 2 == 0
+		draw yeti (0, final x, final y, flip)
+	end
+end
+
+// Shown once Time Stop is owned.
+func draw ally status
+	def x: int
+	if upgrade rank (5) == 0
+		return
+	end
+	if ally rest == 0
+		zombie_host_label_colour ("YETI READY", 428, 25, 1, colour frost)
+		return
+	end
+	zombie_host_label_colour ("YETI IN", 428, 25, 1, colour menu disabled)
+	x = zombie_host_label_number ((ally rest + 999) / 1000, 476, 25, 1,
+		colour menu disabled)
+	zombie_host_label_colour ("S", x, 25, 1, colour menu disabled)
+end
+
+///////////
+// CORPSES (Enhanced)
+//
+// A killed enemy leaves its body. Bodies are stamped into the farm layer, so a
+// full field costs nothing extra to draw. Removing one repaints only its patch.
+///////////////////////////////////////////////////////////////////////////////
+
+func stamp corpse (c: int)
+	zombie_host_layer_stamp (art corpses, 0, corpse type[c] * corpse height,
+		corpse width, corpse height, corpse x[c] - corpse width / 2,
+		corpse y[c] - corpse rise, corpse flip[c])
+end
+
+// Puts the bare farm back around (x, y), then redraws, oldest first, whichever
+// bodies reach into that patch.
+func repaint corpse patch (x: int, y: int)
+	def c = 0
+	zombie_host_layer_restore (art farm, x - corpse width / 2, y - corpse rise,
+		corpse width, corpse height)
+	while c < corpse count
+		if absolute (corpse x[c] - x) < corpse width &&
+		   absolute (corpse y[c] - y) < corpse height
+			stamp corpse (c)
+		end
+		++c
+	end
+	zombie_host_layer_unclip (0)
+end
+
+func remove corpse (which: int)
+	def c: int
+	def x: int
+	def y: int
+	x = corpse x[which]
+	y = corpse y[which]
+	c = which
+	while c < corpse count - 1
+		corpse type[c] = corpse type[c + 1]
+		corpse x[c] = corpse x[c + 1]
+		corpse y[c] = corpse y[c + 1]
+		corpse flip[c] = corpse flip[c + 1]
+		corpse id[c] = corpse id[c + 1]
+		++c
+	end
+	corpse count -= 1
+	repaint corpse patch (x, y)
+end
+
+func add corpse (enemy type: int, x: int, y: int, flip: int)
+	if corpse count == max corpses
+		remove corpse (0)
+	end
+	++corpse serial
+	corpse type[corpse count] = enemy type
+	corpse x[corpse count] = x
+	corpse y[corpse count] = y
+	corpse flip[corpse count] = flip
+	corpse id[corpse count] = corpse serial
+	++corpse count
+	stamp corpse (corpse count - 1)
+end
+
+// Every Enhanced death goes through here.
+func kill zombie (i: int)
+	def flip = 0
+	if zombie direction[i] == 0
+		flip = 1
+	end
+	add corpse (zombie type[i], zombie x[i], zombie y[i], flip)
+	zombie active[i] = 0
+end
+
+// Where the body with this id is now, or -1 once it is gone.
+func find corpse (id: int): int
+	def c = 0
+	while c < corpse count
+		if corpse id[c] == id
+			return c
+		end
+		++c
+	end
+	return -1
+end
+
+///////////////////////////////////////////////////////////////////////////////
+// ZOMBIE RABBITS AND COYOTES (Enhanced)
+//
+// They live in the enemy slots, so everything that hurts a zombie hurts them.
+// Rabbits come out day and night. Coyotes come out only at night: they hunt
+// rabbits ahead of the commando, now and then stop to eat a body, and run off
+// at dawn.
+///////////////////////////////////////////////////////////////////////////////
+
+func is night: int
+	return (day time / enhanced daytime) % 2
+end
+
+func creature count (kind: int): int
+	def i = 0
+	def count = 0
+	while i < max zombies
+		if zombie active[i] <> 0 && zombie type[i] == kind
+			++count
+		end
+		++i
+	end
+	return count
+end
+
+func spawn creature (kind: int): int
+	def i = 0
+	while i < max zombies && zombie active[i] <> 0
+		++i
+	end
+	if i == max zombies
+		return -1
+	end
+	zombie active[i] = 1
+	zombie type[i] = kind
+	zombie mutation[i] = 0
+	zombie pig interest[i] = 0
+	zombie armor[i] = 0
+	zombie drop time[i] = 0
+	zombie flight time[i] = 0
+	zombie frame[i] = 0
+	zombie frame time[i] = 0
+	zombie hit time[i] = 0
+	zombie mowed[i] = 0
+	zombie chipped[i] = 0
+	zombie travel[i] = 0
+	zombie travel[i] = 0
+	zombie meal[i] = 0
+	zombie bite wait[i] = 0
+	zombie rest[i] = 0
+	zombie breed wait[i] = 0
+	if random number (2) == 0
+		zombie x[i] = 24
+		zombie direction[i] = 1
+	else
+		zombie x[i] = 616
+		zombie direction[i] = 0
+	end
+	zombie y[i] = 350 + random number (115)
+	if kind == enemy coyote
+		zombie life[i] = 20 + player level * 2 + player damage
+		zombie speed[i] = coyote walk speed + player level
+		zombie contact damage[i] = 2
+		zombie mood[i] = coyote hunting
+		if random number (100) < coyote arrives hungry
+			zombie timer[i] = 300 + random number (900)
+		else
+			zombie timer[i] = coyote first hunger +
+				random number (coyote first hunger)
+		end
+	else
+		zombie life[i] = 8 + player level
+		zombie speed[i] = 0
+		zombie contact damage[i] = 1
+		zombie mood[i] = rabbit resting
+		zombie timer[i] = 300 + random number (400)
+	end
+	zombie seen life[i] = zombie life[i]
+	zombie born life[i] = zombie life[i]
+	zombie pace[i] = 100
+	return i
+end
+
+func weaken (child: int, parent: int)
+	zombie life[child] = zombie born life[parent] * summoned health / 100
+	if zombie life[child] < 1
+		zombie life[child] = 1
+	end
+	zombie born life[child] = zombie life[child]
+	zombie seen life[child] = zombie life[child]
+	zombie pace[child] = zombie pace[parent] * summoned pace / 100
+	zombie speed[child] = zombie speed[parent] * summoned pace / 100
+	zombie contact damage[child] = zombie contact damage[parent] - 1
+	if zombie contact damage[child] < 1
+		zombie contact damage[child] = 1
+	end
+end
+
+func nearest creature (x: int, y: int, kind: int): int
+	def i = 0
+	def nearest = -1
+	def distance: int
+	def best distance = 100000
+	while i < max zombies
+		if zombie active[i] <> 0 && zombie type[i] == kind &&
+		   zombie x[i] >= 0 && zombie x[i] <= 640
+			distance = absolute (zombie x[i] - x) + absolute (zombie y[i] - y)
+			if distance < best distance
+				best distance = distance
+				nearest = i
+			end
+		end
+		++i
+	end
+	return nearest
+end
+
+func hurt commando (amount: int, blow: int)
+	say damage dialogue (0)
+	harm commando (amount, blow)
+end
+
+func run down bite gates (elapsed: int)
+	if coyote bite gate > 0
+		coyote bite gate -= elapsed
+		if coyote bite gate < 0
+			coyote bite gate = 0
+		end
+	end
+	if rabbit bite gate > 0
+		rabbit bite gate -= elapsed
+		if rabbit bite gate < 0
+			rabbit bite gate = 0
+		end
+	end
+end
+
+// -- coyote ------------------------------------------------------------------
+
+func nights survived: int
+	return day time / (enhanced daytime * 2)
+end
+
+func call chance: int
+	def chance: int
+	chance = coyote call chance + nights survived * coyote call per night
+	if chance > coyote call chance max
+		chance = coyote call chance max
+	end
+	return chance
+end
+
+// How many coyotes arrive on their own at night.
+func usual pack: int
+	if player level >= 6
+		return 3
+	end
+	return 2
+end
+
+// A finished meal may bring another coyote in from the edge.
+func call coyote (caller: int)
+	def called: int
+	if coyote call wait > 0 || random number (100) >= call chance
+		return
+	end
+	if creature count (enemy coyote) >= usual pack + coyote call extra
+		return
+	end
+	called = spawn creature (enemy coyote)
+	if called >= 0
+		weaken (called, caller)
+		coyote call wait = coyote call rest
+		zombie_host_sound (1)
+		say dialogue (197)
+	end
+end
+
+func lose meal (i: int)
+	zombie mood[i] = coyote hunting
+	zombie meal[i] = 0
+	zombie timer[i] = coyote hunger + random number (coyote hunger)
+end
+
+func meal taken (id: int, coyote: int): int
+	def i = 0
+	while i < max zombies
+		if i <> coyote && zombie active[i] <> 0 && zombie type[i] == enemy coyote &&
+		   zombie meal[i] == id
+			return 1
+		end
+		++i
+	end
+	return 0
+end
+
+// Sets off for the nearest body no other coyote has claimed.
+func claim meal (i: int): int
+	def c = 0
+	def nearest = -1
+	def distance: int
+	def best distance = 100000
+	while c < corpse count
+		distance = absolute (corpse x[c] - zombie x[i]) +
+			absolute (corpse y[c] - zombie y[i])
+		if distance < best distance && meal taken (corpse id[c], i) == 0
+			best distance = distance
+			nearest = c
+		end
+		++c
+	end
+	if nearest < 0
+		return 0
+	end
+	zombie meal[i] = corpse id[nearest]
+	zombie mood[i] = coyote to meal
+	return 1
+end
+
+func step creature (i: int, to x: int, to y: int, speed: int, elapsed: int)
+	def step: int
+	def gap x: int
+	def gap y: int
+	// Carry the remainder, so that speed means the same at any frame rate.
+	zombie travel[i] += speed * elapsed
+	step = zombie travel[i] / 1000
+	zombie travel[i] -= step * 1000
+	gap x = absolute (to x - zombie x[i])
+	gap y = absolute (to y - zombie y[i])
+	if gap x > 2
+		zombie direction[i] = 0
+		if to x > zombie x[i]
+			zombie direction[i] = 1
+		end
+	end
+	if gap x > step
+		gap x = step
+	end
+	if gap y > step
+		gap y = step
+	end
+	if to x > zombie x[i]
+		zombie x[i] += gap x
+	else
+		zombie x[i] -= gap x
+	end
+	if to y > zombie y[i]
+		zombie y[i] += gap y
+	else
+		zombie y[i] -= gap y
+	end
+	zombie frame time[i] += elapsed
+	if zombie frame time[i] > 140
+		zombie frame time[i] -= 140
+		zombie frame[i] = (zombie frame[i] + 1) % 2
+	end
+end
+
+// What a hunting coyote does this frame: rabbits come before the commando
+// unless the commando is right on top of it.
+func coyote hunt (i: int, guarded: int, elapsed: int)
+	def prey = -1
+	def dog target = 0
+	def tx: int
+	def ty: int
+	def speed: int
+	if guarded == 0
+		zombie timer[i] -= elapsed
+		if zombie timer[i] <= 0
+			if claim meal (i) <> 0
+				return
+			end
+			zombie timer[i] = 1000
+		end
+		prey = nearest creature (zombie x[i], zombie y[i], enemy rabbit)
+	end
+	tx = player x
+	ty = player y
+	speed = zombie speed[i]
+	if prey >= 0
+		tx = zombie x[prey]
+		ty = zombie y[prey]
+		speed += coyote chase boost * zombie pace[i] / 100
+	elsif dog state == dog active &&
+	      absolute (dog x - zombie x[i]) + absolute (dog y - zombie y[i]) <
+	      absolute (player x - zombie x[i]) + absolute (player y - zombie y[i])
+		dog target = 1
+		tx = dog x
+		ty = dog y
+	end
+	step creature (i, tx, ty, speed, elapsed)
+	if absolute (zombie x[i] - tx) >= 28 || absolute (zombie y[i] - ty) >= 24 ||
+	   zombie bite wait[i] > 0
+		return
+	end
+	// A rabbit in mid-hop cannot be caught.
+	if prey >= 0
+		if zombie mood[prey] == rabbit hopping
+			return
+		end
+	end
+	// Only one coyote at a time gets a bite at the commando.
+	if prey < 0 && dog target == 0
+		if coyote bite gate > 0
+			return
+		end
+		coyote bite gate = coyote pack bite gap
+	end
+	zombie bite wait[i] = coyote bite wait
+	zombie_host_sound (2)
+	if prey >= 0
+		zombie life[prey] -= (coyote rabbit bite + player level) * zombie pace[i] / 100
+		zombie hit time[prey] = 120
+		if zombie life[prey] <= 0
+			// No score or quip: this one was not the commando's.
+			kill zombie (prey)
+			// Often it settles straight down to eat what it caught.
+			if random number (100) < 60
+				zombie timer[i] = 0
+			end
+		end
+	elsif dog target <> 0
+		dog life -= zombie contact damage[i]
+		dog hit time = 250
+		if dog life <= 0
+			dog life = 0
+			retreat dog
+		end
+	else
+		hurt commando (zombie contact damage[i], i)
+	end
+end
+
+func update coyote (i: int, elapsed: int)
+	def c: int
+	def stand x: int
+	def guarded = 0
+	if zombie bite wait[i] > 0
+		zombie bite wait[i] -= elapsed
+		if zombie bite wait[i] < 0
+			zombie bite wait[i] = 0
+		end
+	end
+	// Being hurt puts it off its food.
+	if zombie life[i] < zombie seen life[i]
+		if zombie mood[i] == coyote to meal || zombie mood[i] == coyote feeding
+			lose meal (i)
+		end
+		zombie seen life[i] = zombie life[i]
+	end
+	if zombie hit time[i] > 0
+		zombie hit time[i] -= elapsed
+		if zombie hit time[i] < 0
+			zombie hit time[i] = 0
+		end
+		return
+	end
+	if is night == 0
+		zombie mood[i] = coyote leaving
+		zombie meal[i] = 0
+	end
+	if zombie mood[i] == coyote leaving
+		if is night <> 0
+			lose meal (i)
+		else
+			stand x = 700
+			if zombie x[i] < 320
+				stand x = -60
+			end
+			step creature (i, stand x, zombie y[i], coyote leave speed, elapsed)
+			if zombie x[i] < -32 || zombie x[i] > 672
+				zombie active[i] = 0
+			end
+			return
+		end
+	end
+	if absolute (player x - zombie x[i]) + absolute (player y - zombie y[i]) <
+	   coyote guard distance
+		guarded = 1
+		if zombie mood[i] == coyote to meal || zombie mood[i] == coyote feeding
+			lose meal (i)
+		end
+	end
+	if zombie mood[i] == coyote feeding
+		c = find corpse (zombie meal[i])
+		if c < 0
+			lose meal (i)
+		else
+			zombie timer[i] -= elapsed
+			if zombie timer[i] <= 0
+				remove corpse (c)
+				lose meal (i)
+				call coyote (i)
+			end
+		end
+	elsif zombie mood[i] == coyote to meal
+		c = find corpse (zombie meal[i])
+		if c < 0
+			lose meal (i)
+			return
+		end
+		// Stand to one side, so that the lowered head is over the body.
+		stand x = corpse x[c] - coyote muzzle reach
+		if zombie x[i] > corpse x[c]
+			stand x = corpse x[c] + coyote muzzle reach
+		end
+		step creature (i, stand x, corpse y[c], zombie speed[i], elapsed)
+		if absolute (zombie x[i] - stand x) <= 3 &&
+		   absolute (zombie y[i] - corpse y[c]) <= 3
+			zombie mood[i] = coyote feeding
+			zombie timer[i] = coyote feeding time
+			zombie direction[i] = 0
+			if corpse x[c] > zombie x[i]
+				zombie direction[i] = 1
+			end
+		end
+	else
+		coyote hunt (i, guarded, elapsed)
+	end
+end
+
+// -- rabbit ------------------------------------------------------------------
+
+func sign of (value: int): int
+	if value < 0
+		return -1
+	end
+	return 1
+end
+
+// Picks the next hop: mostly towards the commando, in a ragged line. With a
+// coyote close, away from it instead, in bigger and quicker hops that now and
+// then double back.
+func plan hop (i: int)
+	def threat: int
+	def dx: int
+	def dy: int
+	threat = nearest creature (zombie x[i], zombie y[i], enemy coyote)
+	if threat >= 0
+		if zombie mood[threat] == coyote leaving ||
+		   absolute (zombie x[threat] - zombie x[i]) +
+		   absolute (zombie y[threat] - zombie y[i]) > rabbit fear distance
+			threat = -1
+		end
+	end
+	if threat >= 0
+		dx = sign of (zombie x[i] - zombie x[threat]) * (40 + random number (34))
+		dy = sign of (zombie y[i] - zombie y[threat]) * (8 + random number (20))
+		dx += random number (41) - 20
+		dy += random number (31) - 15
+		if random number (100) < 20
+			dx = -dx
+		end
+		zombie rest[i] = 20 + random number (60)
+	else
+		if random number (100) < 25
+			dx = random number (81) - 40
+			dy = random number (41) - 20
+		else
+			dx = sign of (player x - zombie x[i]) * (14 + random number (22)) +
+				random number (41) - 20
+			dy = sign of (player y - zombie y[i]) * (6 + random number (14)) +
+				random number (25) - 12
+		end
+		zombie rest[i] = 150 + random number (450)
+	end
+	dx = dx * zombie pace[i] / 100
+	dy = dy * zombie pace[i] / 100
+	// Bounce off the edges of the field rather than pile up against them. One
+	// cornered by a coyote vaults back past it.
+	if threat >= 0 && (zombie x[i] + dx < rabbit field left ||
+	   zombie x[i] + dx > rabbit field right)
+		dx = -dx * 2
+	elsif zombie x[i] + dx < rabbit field left || zombie x[i] + dx > rabbit field right
+		dx = -dx
+	end
+	if zombie y[i] + dy < rabbit field top || zombie y[i] + dy > rabbit field bottom
+		dy = -dy
+	end
+	zombie hop from x[i] = zombie x[i]
+	zombie hop from y[i] = zombie y[i]
+	zombie hop x[i] = dx
+	zombie hop y[i] = dy
+	zombie mood[i] = rabbit hopping
+	zombie timer[i] = rabbit hop time
+	zombie direction[i] = 0
+	if dx > 0
+		zombie direction[i] = 1
+	end
+end
+
+func update rabbit (i: int, elapsed: int)
+	def done: int
+	if zombie bite wait[i] > 0
+		zombie bite wait[i] -= elapsed
+		if zombie bite wait[i] < 0
+			zombie bite wait[i] = 0
+		end
+	end
+	if zombie breed wait[i] > 0
+		zombie breed wait[i] -= elapsed
+		if zombie breed wait[i] < 0
+			zombie breed wait[i] = 0
+		end
+	end
+	if zombie hit time[i] > 0
+		zombie hit time[i] -= elapsed
+		if zombie hit time[i] < 0
+			zombie hit time[i] = 0
+		end
+		return
+	end
+	zombie timer[i] -= elapsed
+	if zombie mood[i] == rabbit resting
+		if zombie timer[i] <= 0
+			plan hop (i)
+		end
+	else
+		done = rabbit hop time - zombie timer[i]
+		if done > rabbit hop time
+			done = rabbit hop time
+		end
+		zombie x[i] = zombie hop from x[i] + zombie hop x[i] * done / rabbit hop time
+		zombie y[i] = zombie hop from y[i] + zombie hop y[i] * done / rabbit hop time
+		if zombie timer[i] <= 0
+			zombie mood[i] = rabbit resting
+			zombie timer[i] = zombie rest[i]
+		end
+	end
+	if absolute (zombie x[i] - player x) < 22 &&
+	   absolute (zombie y[i] - player y) < 24 && zombie bite wait[i] == 0 &&
+	   rabbit bite gate == 0
+		zombie bite wait[i] = rabbit bite wait
+		rabbit bite gate = rabbit pack bite gap
+		zombie_host_sound (2)
+		hurt commando (zombie contact damage[i], i)
+	end
+end
+
+// -- breeding ----------------------------------------------------------------
+
+func ready to breed (i: int): int
+	if zombie active[i] <> 0 && zombie type[i] == enemy rabbit &&
+	   zombie breed wait[i] == 0 && zombie x[i] >= 0 && zombie x[i] <= 640 &&
+	   absolute (zombie x[i] - player x) + absolute (zombie y[i] - player y) >=
+	   rabbit breed clear
+		return 1
+	end
+	return 0
+end
+
+// A ready rabbit close to rabbit i, looking only at later slots so that each
+// pair is considered once.
+func mate for (i: int): int
+	def j: int
+	j = i + 1
+	while j < max zombies
+		if ready to breed (j) <> 0 &&
+		   absolute (zombie x[j] - zombie x[i]) +
+		   absolute (zombie y[j] - zombie y[i]) < rabbit breed reach
+			return j
+		end
+		++j
+	end
+	return -1
+end
+
+func new arrival (first: int, second: int)
+	def child: int
+	child = spawn creature (enemy rabbit)
+	if child < 0
+		return
+	end
+	// Measured against whichever parent is the weaker.
+	if zombie born life[second] < zombie born life[first] ||
+	   zombie pace[second] < zombie pace[first]
+		weaken (child, second)
+	else
+		weaken (child, first)
+	end
+	zombie x[child] = (zombie x[first] + zombie x[second]) / 2
+	zombie y[child] = (zombie y[first] + zombie y[second]) / 2
+	zombie breed wait[child] = rabbit newborn wait
+	zombie bite wait[child] = rabbit newborn harmless
+	zombie breed wait[first] = rabbit parent wait
+	zombie breed wait[second] = rabbit parent wait
+	if rabbit born == 0
+		rabbit born = 1
+		say dialogue (198)
+	end
+end
+
+// Twice a second, each close pair may breed. At most one birth a check.
+func update rabbit breeding (elapsed: int)
+	def i = 0
+	def mate: int
+	rabbit breed time += elapsed
+	if rabbit breed time < rabbit breed check
+		return
+	end
+	rabbit breed time -= rabbit breed check
+	if creature count (enemy rabbit) >= max warren
+		return
+	end
+	while i < max zombies
+		if ready to breed (i) <> 0
+			mate = mate for (i)
+			if mate >= 0
+				if random number (100) < rabbit breed chance
+					new arrival (i, mate)
+					return
+				end
+			end
+		end
+		++i
+	end
+end
+
+// -- both --------------------------------------------------------------------
+
+func update creature spawns (elapsed: int)
+	update rabbit breeding (elapsed)
+	if coyote call wait > 0
+		coyote call wait -= elapsed
+	end
+	rabbit spawn time += elapsed
+	if rabbit spawn time >= rabbit spawn wait
+		rabbit spawn time = 0
+		rabbit spawn wait = rabbit interval + random number (rabbit interval spread)
+		if creature count (enemy rabbit) < max rabbits
+			spawn creature (enemy rabbit)
+		end
+	end
+	if is night == 0
+		coyote spawn time = 0
+		coyote spawn wait = coyote first delay
+		return
+	end
+	coyote spawn time += elapsed
+	if coyote spawn time >= coyote spawn wait
+		coyote spawn time = 0
+		coyote spawn wait = coyote interval + random number (coyote interval spread)
+		if creature count (enemy coyote) < usual pack &&
+		   spawn creature (enemy coyote) >= 0 && coyote sighted == 0
+			coyote sighted = 1
+			say dialogue (196)
+		end
+	end
+end
+
+func draw creature (i: int)
+	def flip = 0
+	def x: int
+	def frame: int
+	def lift = 0
+	def done: int
+	def flash = 24
+	// Both sheets face right.
+	if zombie direction[i] == 0
+		flip = 1
+	end
+	if zombie type[i] == enemy coyote
+		x = zombie x[i]
+		frame = zombie frame[i]
+		if zombie mood[i] == coyote feeding
+			frame = 2
+			x += (zombie timer[i] / 200) % 2
+		end
+		zombie_host_sprite (art coyote, frame * 64, 0, 64, 40, x - 32,
+			zombie y[i] - 40, flip)
+	else
+		frame = 0
+		if zombie mood[i] == rabbit hopping
+			frame = 1
+			done = rabbit hop time - zombie timer[i]
+			if done > 0 && done < rabbit hop time
+				lift = 4 * rabbit hop height * done * (rabbit hop time - done) /
+					(rabbit hop time * rabbit hop time)
+			end
+			// A shadow stays on the ground under a hop.
+			zombie_host_fill (zombie x[i] - 8, zombie y[i] - 2, 16, 2,
+				colour shadow)
+		end
+		zombie_host_sprite (art rabbit, frame * 32, 0, 32, 28, zombie x[i] - 16,
+			zombie y[i] - 28 - lift, flip)
+		flash = 18 + lift
+	end
+	if zombie hit time[i] > 0
+		zombie_host_fill (zombie x[i] - 3, zombie y[i] - flash, 6, 6, colour red)
+	end
+end
+
+func draw enemy (i: int)
+	def hit = 0
+	if zombie type[i] >= enemy coyote
+		draw creature (i)
+		return
+	end
+	if zombie hit time[i] > 0
+		hit = 1
+	end
+	zombie_host_zombie (zombie type[i], zombie mutation[i], zombie x[i], zombie y[i], zombie frame[i], 0, hit, zombie direction[i])
 end
 
 func spawn squirrel nut
@@ -1276,12 +3529,9 @@ func squirrel nut impact (impact x: int, impact y: int)
 	def dx: int
 	def dy: int
 	if absolute (player x - impact x) < 28 && absolute (player y - impact y) < 30
-		player life -= 1
 		zombie_host_sound (2)
 		say damage dialogue (2)
-		if player life <= 0
-			player game over = 1
-		end
+		harm commando (1, blow by nut)
 	end
 	while i < max zombies
 		if zombie active[i] <> 0
@@ -1291,7 +3541,7 @@ func squirrel nut impact (impact x: int, impact y: int)
 				zombie life[i] -= 2
 				zombie hit time[i] = 160
 				if zombie life[i] <= 0
-					zombie active[i] = 0
+					kill zombie (i)
 					player score += 5
 				end
 			end
@@ -1331,11 +3581,51 @@ func squirrel nut impact (impact x: int, impact y: int)
 	end
 end
 
-func update squirrel (elapsed: int)
+// Nuts already thrown keep falling whether or not the squirrel is still out.
+func update squirrel nuts (elapsed: int)
 	def i = 0
 	def dx: int
 	def dy: int
+	while i < max squirrel nuts
+		if squirrel nut active[i] <> 0
+			squirrel nut life[i] -= elapsed
+			squirrel nut pulse[i] += elapsed
+			squirrel nut x[i] += squirrel nut vx[i] * elapsed / 1000
+			squirrel nut y[i] += squirrel nut vy[i] * elapsed / 1000
+			squirrel nut vy[i] += 120 * elapsed / 1000
+			if squirrel nut life[i] <= 0 || squirrel nut y[i] > 475 ||
+			   squirrel nut x[i] < 0 || squirrel nut x[i] > 640
+				squirrel nut impact (squirrel nut x[i], squirrel nut y[i])
+				squirrel nut active[i] = 0
+			else
+				dx = absolute (squirrel nut x[i] - player x)
+				dy = absolute (squirrel nut y[i] - player y)
+				if dx < 20 && dy < 24
+					squirrel nut impact (squirrel nut x[i], squirrel nut y[i])
+					squirrel nut active[i] = 0
+				end
+			end
+		end
+		++i
+	end
+end
+
+func send squirrel home
+	squirrel active = 0
+	squirrel cooldown = 18000 + random number (10000)
+end
+
+// The squirrel keeps daylight hours. At nightfall it goes into the tree to
+// sleep, and the wait before its next visit only passes while it is day.
+func update squirrel (elapsed: int)
 	if enhanced mode == 0
+		return
+	end
+	update squirrel nuts (elapsed)
+	if (day time / enhanced daytime) % 2 <> 0
+		if squirrel active <> 0
+			send squirrel home
+		end
 		return
 	end
 	if squirrel active == 0
@@ -1364,31 +3654,8 @@ func update squirrel (elapsed: int)
 		spawn squirrel nut
 		squirrel nut time = 900 + random number (1300)
 	end
-	while i < max squirrel nuts
-		if squirrel nut active[i] <> 0
-			squirrel nut life[i] -= elapsed
-			squirrel nut pulse[i] += elapsed
-			squirrel nut x[i] += squirrel nut vx[i] * elapsed / 1000
-			squirrel nut y[i] += squirrel nut vy[i] * elapsed / 1000
-			squirrel nut vy[i] += 120 * elapsed / 1000
-			if squirrel nut life[i] <= 0 || squirrel nut y[i] > 475 ||
-			   squirrel nut x[i] < 0 || squirrel nut x[i] > 640
-				squirrel nut impact (squirrel nut x[i], squirrel nut y[i])
-				squirrel nut active[i] = 0
-			else
-				dx = absolute (squirrel nut x[i] - player x)
-				dy = absolute (squirrel nut y[i] - player y)
-				if dx < 20 && dy < 24
-					squirrel nut impact (squirrel nut x[i], squirrel nut y[i])
-					squirrel nut active[i] = 0
-				end
-			end
-		end
-		++i
-	end
 	if squirrel active time <= 0
-		squirrel active = 0
-		squirrel cooldown = 18000 + random number (10000)
+		send squirrel home
 	end
 end
 
@@ -1486,13 +3753,12 @@ func update rescue pigs (elapsed: int)
 				if hostile == 0
 					threat x = player x
 					threat y = player y
-					step = 18 * elapsed / 1000
+					pig travel[i] += pig stroll speed * elapsed
 				else
-					step = 75 * elapsed / 1000
+					pig travel[i] += pig flee speed * elapsed
 				end
-				if step < 1
-					step = 1
-				end
+				step = pig travel[i] / 1000
+				pig travel[i] -= step * 1000
 				if pig x[i] < threat x
 					pig x[i] -= step
 				elsif pig x[i] > threat x
@@ -1677,10 +3943,9 @@ func update dog (elapsed: int)
 		end
 		return
 	elsif dog state == dog retreating
-		step = 130 * elapsed / 1000
-		if step < 1
-			step = 1
-		end
+		dog travel += dog retreat speed * elapsed
+		step = dog travel / 1000
+		dog travel -= step * 1000
 		if dog x < dog fence x
 			dog x += step
 			dog direction = 1
@@ -1723,10 +3988,9 @@ func update dog (elapsed: int)
 		target x = player x
 		target y = player y
 	end
-	step = 95 * elapsed / 1000
-	if step < 1
-		step = 1
-	end
+	dog travel += dog run speed * elapsed
+	step = dog travel / 1000
+	dog travel -= step * 1000
 	if dog x < target x
 		dog x += step
 		dog direction = 1
@@ -1754,7 +4018,7 @@ func update dog (elapsed: int)
 			zombie_host_sound (2)
 			if zombie life[target] <= 0
 				say enemy dialogue (zombie type[target])
-				zombie active[target] = 0
+				kill zombie (target)
 				player score += 5
 				zombie_host_sound (1)
 			end
@@ -1762,97 +4026,458 @@ func update dog (elapsed: int)
 	end
 end
 
-func update farm helpers (elapsed: int)
+///////////////////////////////////////////////////////////////////////////////
+// FARM HELPERS (Enhanced): the lawn mower and the wood chipper
+//
+// Both look at where the enemy is before they appear, and wait if there is
+// nothing worth appearing for. Rank adds damage and reach or endurance, and
+// higher ranks can choose a new spot during one activation.
+///////////////////////////////////////////////////////////////////////////////
+
+// The mower runs along one lane, a band of the field "reach" either side of it.
+func mower reach (rank: int): int
+	return mower base reach + rank * mower reach per rank
+end
+
+// Grows with level and More Damage, as enemy health does. At rank 1 one cut
+// kills an ordinary walker or feral; tougher enemies survive it.
+func mower damage (rank: int): int
+	return mower base damage + rank * mower damage per rank +
+		player level * mower damage per level + player damage
+end
+
+// Ranks 1-3: one pass. Ranks 4-5: a second, down the new busiest lane.
+func mower pass count (rank: int): int
+	return 1 + rank / 4
+end
+
+// Ground enemies splintered per volley. Ranks 1-2: one. Ranks 3-5: two. Higher
+// ranks also fire faster and stay longer, so this rises slowly on purpose.
+func chipper splinter targets (rank: int): int
+	return 1 + rank / 3
+end
+
+func chipper splinter damage: int
+	return chipper splinter base + player level / 3
+end
+
+func ground enemy (i: int): int
+	if zombie active[i] <> 0 && zombie type[i] <> 10 &&
+	   zombie x[i] >= 0 && zombie x[i] <= 640
+		return 1
+	end
+	return 0
+end
+
+func mower lane count (lane: int, reach: int): int
 	def i = 0
+	def count = 0
+	while i < max zombies
+		if ground enemy (i) <> 0 && absolute (zombie y[i] - lane) < reach
+			++count
+		end
+		++i
+	end
+	return count
+end
+
+// Finds the lane that takes in the most ground enemies, preferring the one
+// nearer the commando on a tie. Returns that count and leaves the lane in
+// "plan y" and the enemies' average x in "plan x".
+func plan mower lane (reach: int): int
+	def lane = helper field top
+	def best lane: int
+	def best count = 0
+	def count: int
+	def i = 0
+	def lowest = 1000
+	def highest = 0
+	def total x = 0
+	best lane = player y
+	while lane <= helper field bottom
+		count = mower lane count (lane, reach)
+		if count > best count || (count == best count && count > 0 &&
+		   absolute (lane - player y) < absolute (best lane - player y))
+			best count = count
+			best lane = lane
+		end
+		lane += mower lane step
+	end
+	if best count == 0
+		return 0
+	end
+	// Centre the blade on the enemies it was chosen for. All of them lie
+	// within "reach" of the middle of their spread.
+	while i < max zombies
+		if ground enemy (i) <> 0 && absolute (zombie y[i] - best lane) < reach
+			if zombie y[i] < lowest
+				lowest = zombie y[i]
+			end
+			if zombie y[i] > highest
+				highest = zombie y[i]
+			end
+			total x += zombie x[i]
+		end
+		++i
+	end
+	plan y = (lowest + highest) / 2
+	plan x = total x / best count
+	return best count
+end
+
+func start mower pass (direction: int)
+	++mower pass serial
+	mower y = plan y
+	mower direction = direction
+	mower travel = 0
+	if direction == 1
+		mower x = -mower half width
+	else
+		mower x = 640 + mower half width
+	end
+end
+
+// Each enemy is cut at most once a pass, whether or not it is already stunned.
+func mow (rank: int)
+	def i = 0
+	def reach = mower reach (rank)
+	while i < max zombies
+		if zombie active[i] <> 0 && zombie type[i] <> 10 &&
+		   zombie mowed[i] <> mower pass serial &&
+		   absolute (zombie x[i] - mower x) <= mower half width &&
+		   absolute (zombie y[i] - mower y) < reach
+			zombie mowed[i] = mower pass serial
+			zombie life[i] -= mower damage (rank)
+			zombie hit time[i] = 300
+			if zombie life[i] <= 0
+				say enemy dialogue (zombie type[i])
+				kill zombie (i)
+				player score += 8
+				zombie_host_sound (1)
+			end
+		end
+		++i
+	end
+end
+
+func update mower (elapsed: int)
+	def rank = upgrade rank (9)
 	def step: int
-	def dx: int
-	def dy: int
-	def mower rank = upgrade rank (9)
-	def chipper rank = upgrade rank (4)
-	if enhanced mode == 0
+	def lined up: int
+	def direction = 0
+	if rank == 0
 		return
 	end
-	if mower rank > 0
-		if mower time > 0
-			mower time -= elapsed
-			step = (100 + mower rank * 15) * elapsed / 1000
-			if step < 1
-				step = 1
-			end
+	if mower passes > 0
+		// Carry the remainder: truncating each frame made the mower crawl.
+		mower travel += (mower base speed + rank * mower speed per rank) * elapsed
+		step = mower travel / 1000
+		mower travel -= step * 1000
+		if mower direction == 1
 			mower x += step
+		else
+			mower x -= step
+		end
+		mow (rank)
+		// A pass always runs until the mower has left the screen.
+		if (mower direction == 1 && mower x > 640 + mower half width) ||
+		   (mower direction == 0 && mower x < -mower half width)
+			mower passes -= 1
+			if mower passes > 0 && plan mower lane (mower reach (rank)) > 0
+				// Turn round and take whichever lane is busiest now.
+				if mower direction == 0
+					direction = 1
+				end
+				start mower pass (direction)
+			else
+				mower passes = 0
+				mower cooldown = 22000 - rank * 2000
+			end
+		end
+		return
+	end
+	if mower cooldown > 0
+		mower cooldown -= elapsed
+		return
+	end
+	lined up = plan mower lane (mower reach (rank))
+	if lined up == 0
+		mower wait = 0
+		return
+	end
+	mower wait += elapsed
+	if lined up >= 2 || mower wait >= helper patience
+		mower wait = 0
+		mower passes = mower pass count (rank)
+		// Come in from the side nearer the group, to reach it sooner.
+		if plan x < 320
+			direction = 1
+		end
+		start mower pass (direction)
+		say dialogue (38 + random number (3))
+	end
+end
+
+// True if enemy i is in front of a chipper at (x, y) facing "direction".
+func in chipper cone (i: int, x: int, y: int, direction: int, rank: int): int
+	def forward: int
+	if zombie active[i] == 0
+		return 0
+	end
+	forward = zombie x[i] - x
+	if direction == 0
+		forward = -forward
+	end
+	if forward > 0 && forward < chipper base range + rank * chipper range per rank &&
+	   absolute (zombie y[i] - y) < chipper spread
+		return 1
+	end
+	return 0
+end
+
+// The chipper stands at one of two posts, facing across the field. Picks the
+// post and height that cover the most, counting a crow three times over.
+// Returns that score and leaves the choice in the plan.
+func plan chipper spot (rank: int): int
+	def side = 0
+	def spot x: int
+	def spot y: int
+	def score: int
+	def best score = 0
+	def i: int
+	while side < 2
+		spot x = chipper left post
+		if side == 1
+			spot x = chipper right post
+		end
+		spot y = helper field top
+		while spot y <= helper field bottom
+			score = 0
+			i = 0
 			while i < max zombies
-				if zombie active[i] <> 0 && zombie type[i] <> 10
-					dx = absolute (zombie x[i] - mower x)
-					dy = absolute (zombie y[i] - mower y)
-					if dx < 48 && dy < 48 && zombie hit time[i] == 0
-						zombie life[i] -= 8 + mower rank * 4
-						zombie hit time[i] = 300
-						if zombie life[i] <= 0
-							say enemy dialogue (zombie type[i])
-							zombie active[i] = 0
-							player score += 8
-						end
+				if in chipper cone (i, spot x, spot y, 1 - side, rank) <> 0
+					++score
+					if zombie type[i] == 10
+						score += 2
 					end
 				end
 				++i
 			end
-			if mower x > 690
-				mower time = 0
-				mower cooldown = 22000 - mower rank * 2000
+			if score > best score || (score == best score && score > 0 &&
+			   absolute (spot y - player y) < absolute (plan y - player y))
+				best score = score
+				plan x = spot x
+				plan y = spot y
+				plan direction = 1 - side
 			end
-			if mower time <= 0 && mower cooldown <= 0
-				mower cooldown = 18000
-			end
-		else
-			mower cooldown -= elapsed
-			if mower cooldown <= 0
-				mower time = 3500 + mower rank * 500
-				mower x = 70
-				mower y = 445
-				mower direction = 1
-				say dialogue (38 + random number (3))
-			end
+			spot y += chipper spot step
 		end
+		++side
 	end
-	if chipper rank > 0
-		if chipper time > 0
-			chipper time -= elapsed
-			chipper shot time -= elapsed
-			if chipper shot time <= 0
-				chipper shot time = 650 - chipper rank * 70
-				if chipper shot time < 250
-					chipper shot time = 250
-				end
-				i = 0
-				while i < max zombies
-					if zombie active[i] <> 0 && zombie type[i] == 10
-						dx = zombie x[i] - chipper x
-						dy = absolute (zombie y[i] - chipper y)
-						if dx > 0 && dx < 280 && dy < 140
-							zombie life[i] -= 8 + chipper rank * 4
-							zombie hit time[i] = 180
-							if zombie life[i] <= 0
-								say enemy dialogue (zombie type[i])
-								zombie active[i] = 0
-								player score += 8
-							end
-						end
-					end
-					++i
-				end
+	if best score > 0
+		centre chipper plan (rank)
+	end
+	return best score
+end
+
+// Stand level with the middle of what was chosen, so drifting targets stay in
+// the cone longer. All of them are within "chipper spread" of that height.
+func centre chipper plan (rank: int)
+	def i = 0
+	def lowest = 1000
+	def highest = 0
+	while i < max zombies
+		if in chipper cone (i, plan x, plan y, plan direction, rank) <> 0
+			if zombie y[i] < lowest
+				lowest = zombie y[i]
 			end
-			if chipper time <= 0
-				chipper time = 0
-				chipper cooldown = 22000 - chipper rank * 1800
-			end
-		else
-			chipper cooldown -= elapsed
-			if chipper cooldown <= 0
-				chipper time = 4000 + chipper rank * 700
-				chipper shot time = 0
-				say dialogue (36 + random number (2))
+			if zombie y[i] > highest
+				highest = zombie y[i]
 			end
 		end
+		++i
+	end
+	plan y = (lowest + highest) / 2
+end
+
+func move chipper to plan
+	chipper x = plan x
+	chipper y = plan y
+	chipper direction = plan direction
+	chipper idle time = 0
+end
+
+func chip enemy (i: int, damage: int, stun: int)
+	zombie life[i] -= damage
+	zombie hit time[i] = stun
+	if zombie life[i] <= 0
+		say enemy dialogue (zombie type[i])
+		kill zombie (i)
+		player score += 8
+		zombie_host_sound (1)
+	end
+end
+
+// One volley: every crow in the cone, then splinters for the nearest few on the
+// ground. Returns how many were hit, and remembers where the nearest was.
+func chipper volley (rank: int): int
+	def i = 0
+	def hits = 0
+	def pick = 0
+	def nearest: int
+	def distance: int
+	def best distance: int
+	def aim distance = 100000
+	++chipper volley serial
+	while i < max zombies
+		if zombie type[i] == 10 &&
+		   in chipper cone (i, chipper x, chipper y, chipper direction, rank) <> 0
+			distance = absolute (zombie x[i] - chipper x)
+			if distance < aim distance
+				aim distance = distance
+				chipper aim x = zombie x[i]
+				chipper aim y = zombie y[i]
+			end
+			chip enemy (i, 8 + rank * 4, 180)
+			++hits
+		end
+		++i
+	end
+	while pick < chipper splinter targets (rank)
+		nearest = -1
+		best distance = 100000
+		i = 0
+		while i < max zombies
+			if zombie type[i] <> 10 && zombie chipped[i] <> chipper volley serial &&
+			   in chipper cone (i, chipper x, chipper y, chipper direction, rank) <> 0
+				distance = absolute (zombie x[i] - chipper x)
+				if distance < best distance
+					best distance = distance
+					nearest = i
+				end
+			end
+			++i
+		end
+		if nearest >= 0
+			if best distance < aim distance
+				aim distance = best distance
+				chipper aim x = zombie x[nearest]
+				chipper aim y = zombie y[nearest]
+			end
+			zombie chipped[nearest] = chipper volley serial
+			chip enemy (nearest, chipper splinter damage, 90)
+			++hits
+		end
+		++pick
+	end
+	if hits > 0
+		chipper spray time = chipper spray duration
+	end
+	return hits
+end
+
+func update chipper (elapsed: int)
+	def rank = upgrade rank (4)
+	def interval: int
+	def covered: int
+	if rank == 0
+		return
+	end
+	if chipper spray time > 0
+		chipper spray time -= elapsed
+	end
+	if chipper time > 0
+		chipper time -= elapsed
+		chipper shot time -= elapsed
+		if chipper shot time <= 0
+			interval = 650 - rank * 70
+			if interval < 250
+				interval = 250
+			end
+			chipper shot time = interval
+			if chipper volley (rank) > 0
+				chipper idle time = 0
+			else
+				chipper idle time += interval
+				// Ranks 3-4 may move once, rank 5 twice, when nothing is left
+				// in front of them.
+				if chipper idle time >= chipper idle limit && chipper moves > 0
+					if plan chipper spot (rank) > 0
+						chipper moves -= 1
+						move chipper to plan
+						chipper shot time = 0
+					end
+				end
+			end
+		end
+		if chipper time <= 0
+			chipper time = 0
+			chipper spray time = 0
+			chipper cooldown = 22000 - rank * 1800
+		end
+		return
+	end
+	if chipper cooldown > 0
+		chipper cooldown -= elapsed
+		return
+	end
+	covered = plan chipper spot (rank)
+	if covered == 0
+		chipper wait = 0
+		return
+	end
+	chipper wait += elapsed
+	if covered >= 2 || chipper wait >= helper patience
+		chipper wait = 0
+		chipper time = 4000 + rank * 700
+		chipper shot time = 0
+		chipper moves = (rank - 1) / 2
+		move chipper to plan
+		say dialogue (36 + random number (2))
+	end
+end
+
+func update farm helpers (elapsed: int)
+	if enhanced mode == 0
+		return
+	end
+	update mower (elapsed)
+	update chipper (elapsed)
+end
+
+// Wood chips in flight from the chute to the nearest thing being hit.
+func draw chipper spray
+	def k = 1
+	def from x: int
+	def from y: int
+	def to y: int
+	def x: int
+	def y: int
+	from x = chipper x + 26
+	if chipper direction == 0
+		from x = chipper x - 26
+	end
+	from y = chipper y - 28
+	to y = chipper aim y - 24
+	while k <= 6
+		x = from x + (chipper aim x - from x) * k / 7 - 3
+		y = from y + (to y - from y) * k / 7 + (k % 2) * 8 - 6
+		// A dark edge under each chip keeps it visible on the yellow ground.
+		zombie_host_fill (x, y, 7, 5, colour bark chip)
+		if k % 3 <> 0
+			zombie_host_fill (x + 1, y + 1, 4, 2, colour wood chip)
+		end
+		++k
+	end
+end
+
+// Drawn with the actors behind or in front of the commando, by height.
+func draw farm helpers (front: int)
+	if chipper time > 0 && ((chipper y >= player y) == (front <> 0))
+		zombie_host_chipper (chipper x, chipper y, chipper direction)
+	end
+	if mower passes > 0 && ((mower y >= player y) == (front <> 0))
+		zombie_host_mower (mower x, mower y, mower direction)
 	end
 end
 
@@ -1915,19 +4540,18 @@ func update wolf (elapsed: int)
 		if wolf slow time < 0
 			wolf slow time = 0
 		end
-		move speed = 55
+		move speed = wolf slowed speed
 	else
-		move speed = 110
+		move speed = wolf run speed
 	end
 	wolf time -= elapsed
 	if wolf time <= 1500
 		wolf leaving = 1
 	end
 	if wolf leaving <> 0
-		step = 120 * elapsed / 1000
-		if step < 1
-			step = 1
-		end
+		wolf travel += wolf leave speed * elapsed
+		step = wolf travel / 1000
+		wolf travel -= step * 1000
 		if wolf exit direction == 0
 			wolf x -= step
 			wolf direction = 0
@@ -1981,10 +4605,9 @@ func update wolf (elapsed: int)
 		end
 		++i
 	end
-	step = move speed * elapsed / 1000
-	if step < 1
-		step = 1
-	end
+	wolf travel += move speed * elapsed
+	step = wolf travel / 1000
+	wolf travel -= step * 1000
 	if wolf x < target x
 		wolf x += step
 		wolf direction = 1
@@ -2011,7 +4634,7 @@ func update wolf (elapsed: int)
 		if target kind == 1
 			zombie life[target zombie] -= 20
 			if zombie life[target zombie] <= 0
-				zombie active[target zombie] = 0
+				kill zombie (target zombie)
 				player score += 10
 				zombie_host_sound (1)
 			end
@@ -2022,16 +4645,13 @@ func update wolf (elapsed: int)
 				lose rescue pig (target pig)
 			end
 		else
-			player life -= 3
 			say damage dialogue (0)
-			if player life <= 0
-				player game over = 1
-			end
+			harm commando (3, blow by wolf)
 		end
 	end
 end
 
-func fire bullet
+func fire enhanced bullet
 	def i = 0
 	def pistol = 0
 	def spread: int
@@ -2045,21 +4665,7 @@ func fire bullet
 	end
 	bullet active[i] = 1
 	bullet x[i] = player x
-	bullet move time[i] = 0
 	bullet direction[i] = player direction
-	if enhanced mode == 0
-		// Classic keeps the original unlimited, straight-shot baseline.
-		bullet damage[i] = 10
-		if player direction == 0
-			bullet x[i] = player x - 20
-		else
-			bullet x[i] = player x + 20
-		end
-		bullet y[i] = player y
-		player shoot time = 80
-		zombie_host_sound (0)
-		return
-	end
 	if player ammo > 0
 		player ammo -= 1
 		bullet damage[i] = player attack damage
@@ -2107,51 +4713,7 @@ func fire bullet
 	zombie_host_sound (0)
 end
 
-func update classic bullets (elapsed: int)
-	def i = 0
-	def j = 0
-	def dx: int
-	def dy: int
-	def inflicted: int
-	while i < max bullets
-		if bullet active[i] <> 0
-			bullet move time[i] += elapsed
-			while bullet move time[i] > 4
-				bullet move time[i] -= 4
-				if bullet direction[i] == 0
-					bullet x[i] -= 2
-				else
-					bullet x[i] += 2
-				end
-			end
-			if bullet x[i] < 0 || bullet x[i] > 640
-				bullet active[i] = 0
-			else
-				j = 0
-				while j < max zombies && bullet active[i] <> 0
-					if zombie active[j] <> 0
-						dx = absolute (zombie x[j] - bullet x[i])
-						dy = absolute (zombie y[j] - bullet y[i])
-						if dx < 4 && dy < 10
-							inflicted = 10 - dy
-							zombie life[j] -= inflicted
-							player score += inflicted
-							zombie hit time[j] = 70
-							bullet active[i] = 0
-							if zombie life[j] < 1
-								zombie active[j] = 0
-							end
-						end
-					end
-					++j
-				end
-			end
-		end
-		++i
-	end
-end
-
-func update bullets (elapsed: int)
+func update enhanced bullets (elapsed: int)
 	def i = 0
 	def j: int
 	def dx: int
@@ -2159,10 +4721,6 @@ func update bullets (elapsed: int)
 	def inflicted: int
 	def target = -1
 	def best distance = 100000
-	if enhanced mode == 0
-		update classic bullets (elapsed)
-		return
-	end
 	while i < max bullets
 		if bullet active[i] <> 0
 			if bullet direction[i] == 0
@@ -2199,7 +4757,7 @@ func update bullets (elapsed: int)
 						bullet active[i] = 0
 						if zombie life[target] <= 0
 							say enemy dialogue (zombie type[target])
-							zombie active[target] = 0
+							kill zombie (target)
 							player score += 10
 							zombie_host_sound (1)
 						end
@@ -2234,67 +4792,7 @@ func update bullets (elapsed: int)
 	end
 end
 
-func update classic zombies (elapsed: int)
-	def i = 0
-	def dx: int
-	def dy: int
-	def dist x: int
-	def dist y: int
-	while i < max zombies
-		if zombie active[i] <> 0
-			if zombie hit time[i] > 0
-				zombie hit time[i] -= elapsed
-				if zombie hit time[i] < 0
-					zombie hit time[i] = 0
-				end
-			else
-				dist x = absolute (zombie x[i] - player x)
-				dist y = absolute (zombie y[i] - player y)
-				if dist x > zombie classic range attack[i]
-					if player x < zombie x[i]
-						zombie direction[i] = 0
-						zombie classic move x time[i] += elapsed
-						while zombie classic move x time[i] > zombie classic move x[i]
-							zombie classic move x time[i] -= zombie classic move x[i]
-							zombie x[i] -= 1
-						end
-					elsif player x > zombie x[i]
-						zombie direction[i] = 1
-						zombie classic move x time[i] += elapsed
-						while zombie classic move x time[i] > zombie classic move x[i]
-							zombie classic move x time[i] -= zombie classic move x[i]
-							zombie x[i] += 1
-						end
-					end
-					if dist y > zombie classic range attack[i] &&
-					   dist x < zombie classic range y[i]
-						if player y < zombie y[i]
-							zombie classic move y time[i] += elapsed
-							while zombie classic move y time[i] > zombie classic move y[i]
-								zombie classic move y time[i] -= zombie classic move y[i]
-								zombie y[i] -= 1
-							end
-						elsif player y > zombie y[i]
-							zombie classic move y time[i] += elapsed
-							while zombie classic move y time[i] > zombie classic move y[i]
-								zombie classic move y time[i] -= zombie classic move y[i]
-								zombie y[i] += 1
-							end
-						end
-					end
-				end
-				zombie frame time[i] += elapsed
-				if zombie frame time[i] > 150
-					zombie frame time[i] -= 150
-					zombie frame[i] = (zombie frame[i] + 1) % 2
-				end
-			end
-		end
-		++i
-	end
-end
-
-func update zombies (elapsed: int)
+func update enhanced zombies (elapsed: int)
 	def i = 0
 	def j: int
 	def dx: int
@@ -2314,12 +4812,13 @@ func update zombies (elapsed: int)
 	if time stop time > 0
 		return
 	end
-	if enhanced mode == 0
-		update classic zombies (elapsed)
-		return
-	end
+	run down bite gates (elapsed)
 	while i < max zombies
-		if zombie active[i] <> 0
+		if zombie active[i] <> 0 && zombie type[i] == enemy coyote
+			update coyote (i, elapsed)
+		elsif zombie active[i] <> 0 && zombie type[i] == enemy rabbit
+			update rabbit (i, elapsed)
+		elsif zombie active[i] <> 0
 			target x = player x
 			target y = player y
 			target pig = -1
@@ -2386,10 +4885,11 @@ func update zombies (elapsed: int)
 					zombie hit time[i] = 0
 				end
 			else
-				step = zombie speed[i] * elapsed / 1000
-				if step < 1
-					step = 1
-				end
+				// Carry the remainder from frame to frame. Rounding each
+				// frame flattened most speeds into one.
+				zombie travel[i] += zombie speed[i] * elapsed
+				step = zombie travel[i] / 1000
+				zombie travel[i] -= step * 1000
 				if zombie type[i] == 10
 					// Crows search in a repeating, uneven vertical weave while
 					// drifting toward the commando's area.
@@ -2431,20 +4931,17 @@ func update zombies (elapsed: int)
 			dx = absolute (zombie x[i] - target x)
 			dy = absolute (zombie y[i] - target y)
 			if dx < 28 && dy < 42 && zombie hit time[i] == 0
-				zombie hit time[i] = 350
+				zombie hit time[i] = enemy bite gap
 				zombie_host_sound (2)
 				if target kind == 0
-					player life -= zombie contact damage[i]
 					say damage dialogue (0)
+					harm commando (zombie contact damage[i], i)
 					if zombie mutation[i] == 2
 						player poison time = 6000
 						player poison tick time = 1000
 						say damage dialogue (1)
 					elsif zombie mutation[i] == 3
 						player cripple time = 5000
-					end
-					if player life <= 0
-						player game over = 1
 					end
 				elsif target kind == 2
 					pig life[target pig] -= 1
@@ -2519,18 +5016,7 @@ func upgrades remain: int
 	return 0
 end
 
-func apply upgrade
-	if enhanced mode == 0
-		// The original implementation records a one-time upgrade flag. Its
-		// supplied player_upgrade() does not apply the later Enhanced stat
-		// system, so do not leak ammo, rank, support, or stat effects into
-		// Classic.
-		upgrade ranks += (1:d << (upgrade selection * 3))
-		upgrade mask |= upgrade code (upgrade selection)
-		upgrade pending = 0
-		upgrade menu = 0
-		return
-	end
+func apply enhanced upgrade
 	if upgrade selection == 0
 		player speed += 35
 	elsif upgrade selection == 1
@@ -2542,7 +5028,7 @@ func apply upgrade
 		end
 	elsif upgrade selection == 3
 		// Laser Aim's accuracy and damage are applied when each round is fired.
-	elsif upgrade selection == 4 && enhanced mode <> 0
+	elsif upgrade selection == 4
 		chipper cooldown = 1000
 	elsif upgrade selection == 5
 		time stop cooldown = 1000
@@ -2551,11 +5037,11 @@ func apply upgrade
 		player life += 10
 	elsif upgrade selection == 8
 		player damage += 5
-	elsif upgrade selection == 9 && enhanced mode <> 0
+	elsif upgrade selection == 9
 		mower cooldown = 1000
 	end
 	upgrade ranks += (1:d << (upgrade selection * 3))
-	if upgrade selection == 7 && enhanced mode <> 0
+	if upgrade selection == 7
 		dog rank = upgrade rank (7)
 		if dog state == dog inactive
 			activate dog
@@ -2606,118 +5092,234 @@ func update upgrade (keys: dword)
 	end
 	if (keys & key a) <> 0 && (last keys & key a) == 0
 		if upgrade rank (upgrade selection) < upgrade max rank (upgrade selection)
-			apply upgrade
+			if enhanced mode == 0
+				apply classic upgrade
+			else
+				apply enhanced upgrade
+			end
 		end
 	end
 end
 
-func update player (keys: dword, elapsed: int)
+///////////////////////////////////////////////////////////////////////////////
+// THE UNICORN'S STARE (Enhanced)
+//
+// A disruption, not a trap. An arriving unicorn may fix the commando with its
+// eye: after a visible warning he is drawn slowly towards the nearest unicorn
+// for a moment. He cannot steer, but he can fire, and he is turned to face it,
+// so hurting it breaks the spell. He is never walked into it.
+///////////////////////////////////////////////////////////////////////////////
+
+func release stare
+	stare warning = 0
+	stare pull = 0
+	stare source = -1
+end
+
+func is unicorn (i: int): int
+	if i < 0
+		return 0
+	end
+	if zombie active[i] <> 0 && zombie type[i] == enemy unicorn
+		return 1
+	end
+	return 0
+end
+
+// Called as a unicorn comes onto the field.
+func try stare (i: int)
+	if stare cooldown > 0 || stare warning > 0 || stare pull > 0
+		return
+	end
+	if random number (100) >= stare chance
+		return
+	end
+	stare source = i
+	stare warning = stare warning time
+	stare life seen = zombie life[i]
+	stare cooldown = stare rest
+end
+
+func update stare (elapsed: int)
+	if stare cooldown > 0
+		stare cooldown -= elapsed
+		if stare cooldown < 0
+			stare cooldown = 0
+		end
+	end
+	if stare warning == 0 && stare pull == 0
+		return
+	end
+	// A frozen, dead or wounded unicorn cannot hold the commando.
+	if time stop time > 0 || is unicorn (stare source) == 0
+		release stare
+		return
+	end
+	if zombie life[stare source] < stare life seen
+		release stare
+		return
+	end
+	if stare warning > 0
+		stare warning -= elapsed
+		if stare warning > 0
+			return
+		end
+		stare warning = 0
+		// He is drawn to whichever unicorn is nearest by now.
+		stare source = nearest creature (player x, player y, enemy unicorn)
+		if is unicorn (stare source) == 0
+			release stare
+			return
+		end
+		stare life seen = zombie life[stare source]
+		stare pull = stare pull time
+		stare travel = 0
+		say dialogue (199)
+		return
+	end
+	stare pull -= elapsed
+	if stare pull <= 0
+		release stare
+	end
+end
+
+// Replaces the D-pad while the stare holds. Stops well short of the unicorn.
+func follow stare (elapsed: int)
+	def step: int
+	def gap x: int
+	def gap y: int
+	stare travel += stare pull speed * elapsed
+	step = stare travel / 1000
+	stare travel -= step * 1000
+	gap x = zombie x[stare source] - player x
+	gap y = zombie y[stare source] - player y
+	player direction = 0
+	if gap x > 0
+		player direction = 1
+	end
+	if absolute (gap x) > stare keep distance
+		if step > absolute (gap x) - stare keep distance
+			step = absolute (gap x) - stare keep distance
+		end
+		player x += sign of (gap x) * step
+		player moving = 1
+	end
+	if absolute (gap y) > 6
+		player y += sign of (gap y) * step
+		player moving = 1
+	end
+end
+
+func draw spark (x: int, y: int, phase: int)
+	def colour = colour hypnosis
+	if phase % 2 <> 0
+		colour = colour white
+	end
+	// A dark edge keeps the spark visible against sky and ground alike.
+	zombie_host_fill (x - 2, y - 5, 5, 11, colour hypnosis edge)
+	zombie_host_fill (x - 5, y - 2, 11, 5, colour hypnosis edge)
+	zombie_host_fill (x - 1, y - 4, 3, 9, colour)
+	zombie_host_fill (x - 4, y - 1, 9, 3, colour)
+end
+
+// Pulsing sparks on the staring unicorn's eye; during the pull, a trail of them
+// reaching for the commando, and two circling over his head.
+func draw stare
+	def k = 0
+	def eye x: int
+	def eye y: int
+	def head y: int
+	def phase: int
+	def swing: int
+	if stare warning == 0 && stare pull == 0
+		return
+	end
+	if is unicorn (stare source) == 0
+		return
+	end
+	eye x = zombie x[stare source] + 20
+	if zombie direction[stare source] == 0
+		eye x = zombie x[stare source] - 20
+	end
+	eye y = zombie y[stare source] - 36
+	phase = (stare warning + stare pull) / 120
+	if stare warning > 0
+		draw spark (eye x - 9 + (phase % 3) * 3, eye y - 8, phase)
+		draw spark (eye x + 9 - (phase % 3) * 3, eye y + 6, phase + 1)
+		draw spark (eye x, eye y, phase)
+		return
+	end
+	head y = player y - 66
+	draw spark (eye x, eye y, phase)
+	while k < 6
+		// The sparks slide from the eye towards the commando.
+		swing = k * 20 + (stare pull % 240) / 12
+		draw spark (eye x + (player x - eye x) * swing / 130,
+			eye y + (head y - eye y) * swing / 130, phase + k)
+		++k
+	end
+	swing = (stare pull / 90) % 8
+	if swing > 4
+		swing = 8 - swing
+	end
+	draw spark (player x - 14 + swing * 7, head y - 14, phase)
+	draw spark (player x + 14 - swing * 7, head y - 6, phase + 1)
+end
+
+func update enhanced player (keys: dword, elapsed: int)
 	def dx = 0
 	def dy = 0
+	def stride: int
 	def move speed = player movement speed
-	if enhanced mode == 0 && player classic shooting <> 0
-		// In the supplied player_keydown() the shot animation suspends
-		// character movement until fire is released.
-		move speed = 0
-	end
-	if enhanced mode == 0
-		// Restore the original rifle's heat/overload cycle. The source allows
-		// sixteen shots, cools one heat unit every 250 ms, then locks the gun
-		// for two seconds until the fire button is released and pressed again.
-		if player gun overload time > 0
-			player gun overload time -= elapsed
-			if player gun overload time < 0
-				player gun overload time = 0
-			end
-		else
-			player gun warm time += elapsed
-			if player gun warm time > 250
-				player gun warm time -= 250
-				if player gun warm > 0
-					player gun warm -= 1
-				end
-			end
-		end
-		if (keys & key a) == 0
-			player classic shooting = 0
-		elsif (last keys & key a) == 0
-			// Match player_keydown(): a press during overload is ignored;
-			// the player must release and press again after it cools.
-			if player gun overload time == 0
-				player classic shooting = 1
-			else
-				player classic shooting = 0
-			end
-		end
-	end
-	if enhanced mode == 0 && player classic shooting <> 0
-		move speed = 0
+	// His speed in pixels a second, carried over frames like the enemies'.
+	stride = 0
+	if (keys & key dpad) <> 0:d
+		player travel += move speed * elapsed
+		stride = player travel / 1000
+		player travel -= stride * 1000
 	end
 	player moving = 0
 	if (keys & key left) <> 0
-		dx -= move speed * elapsed / 1000
+		dx -= stride
 		player direction = 0
 		player moving = 1
 	end
 	if (keys & key right) <> 0
-		dx += move speed * elapsed / 1000
+		dx += stride
 		player direction = 1
 		player moving = 1
 	end
 	if (keys & key up) <> 0
-		dy -= move speed * elapsed / 1000
+		dy -= stride
 		player moving = 1
 	end
 	if (keys & key down) <> 0
-		dy += move speed * elapsed / 1000
+		dy += stride
 		player moving = 1
 	end
-	player x += dx
-	player y += dy
-	if enhanced mode == 0
-		if player x < 20
-			player x = 20
-		end
-		if player x > 620
-			player x = 620
-		end
+	if stare pull > 0
+		player moving = 0
+		follow stare (elapsed)
 	else
-		if player x < 24
-			player x = 24
-		end
-		if player x > 616
-			player x = 616
-		end
+		player x += dx
+		player y += dy
+	end
+	if player x < 24
+		player x = 24
+	end
+	if player x > 616
+		player x = 616
 	end
 	if player y < 327
 		player y = 327
 	end
-	if enhanced mode == 0
-		if player y > 480
-			player y = 480
-		end
-	else
-		if player y > 470
-			player y = 470
-		end
+	if player y > 470
+		player y = 470
 	end
-	if enhanced mode == 0
-		if player classic shooting <> 0 && player shoot time <= 0 &&
-		   player gun overload time == 0
-			if player gun warm >= player gun warm max
-				player gun overload time = 2000
-				player classic shooting = 0
-			else
-				fire bullet
-				player gun warm += 1
-			end
-		end
-	else
-		if (keys & key a) <> 0 && player shoot time <= 0
-			fire bullet
-			if player shoot time <= 0
-				player shoot time = player attack delay
-			end
+	if (keys & key a) <> 0 && player shoot time <= 0
+		fire enhanced bullet
+		if player shoot time <= 0
+			player shoot time = player attack delay
 		end
 	end
 	if player shoot time > 0
@@ -2772,7 +5374,115 @@ func laser stop x: int
 	return stop
 end
 
-func draw game
+func draw enhanced upgrade label (option: int, x: int, y: int, colour: int)
+	if option == 0
+		zombie_host_label_colour ("FAST WALK", x, y, 2, colour)
+	elsif option == 1
+		zombie_host_label_colour ("MORE SHOTS", x, y, 2, colour)
+	elsif option == 2
+		zombie_host_label_colour ("FAST SHOOT", x, y, 2, colour)
+	elsif option == 3
+		zombie_host_label_colour ("LASER AIM", x, y, 2, colour)
+	elsif option == 4
+		zombie_host_label_colour ("WOOD CHIPPER", x, y, 2, colour)
+	elsif option == 5
+		zombie_host_label_colour ("TIME STOP", x, y, 2, colour)
+	elsif option == 6
+		zombie_host_label_colour ("MORE LIFE", x, y, 2, colour)
+	elsif option == 7
+		zombie_host_label_colour ("BEAGLE BUDDY", x, y, 2, colour)
+	elsif option == 8
+		zombie_host_label_colour ("MORE DAMAGE", x, y, 2, colour)
+	else
+		zombie_host_label_colour ("LAWN MOWER", x, y, 2, colour)
+	end
+end
+
+// Ranks run from 0 to 5.
+func draw rank digit (rank: int, x: int, y: int, colour: int)
+	if rank == 0
+		zombie_host_label_colour ("0", x, y, 1, colour)
+	elsif rank == 1
+		zombie_host_label_colour ("1", x, y, 1, colour)
+	elsif rank == 2
+		zombie_host_label_colour ("2", x, y, 1, colour)
+	elsif rank == 3
+		zombie_host_label_colour ("3", x, y, 1, colour)
+	elsif rank == 4
+		zombie_host_label_colour ("4", x, y, 1, colour)
+	else
+		zombie_host_label_colour ("5", x, y, 1, colour)
+	end
+end
+
+// The cursor is a filled button in a white frame: yellow if it can be taken,
+// red if it is already at full rank. The gap between rows is wide enough that
+// no neighbouring button covers any of the frame.
+func draw enhanced upgrade menu
+	def i = 0
+	def x: int
+	def y: int
+	def owned: int
+	def fill colour: int
+	def text colour: int
+	zombie_host_fill (35, 102, 570, 275, colour enhanced menu edge)
+	zombie_host_fill (40, 107, 560, 265, colour panel)
+	zombie_host_label_centered ("UPGRADES", 320, 113, 2)
+	if upgrade selection == 5
+		zombie_host_label_centered ("TIME STOP ALSO CALLS A YETI TO SAVE YOU",
+			320, 130, 1)
+	elsif upgrade selection == 6
+		zombie_host_label_centered ("HEALTH PICKUPS ALSO HEAL MORE, THEN REGROW",
+			320, 130, 1)
+	end
+	while i < max upgrades
+		x = 55
+		if i >= 5
+			x = 335
+		end
+		y = 142 + (i % 5) * 39
+		owned = 0
+		if upgrade rank (i) >= upgrade max rank (i)
+			owned = 1
+		end
+		fill colour = colour enhanced button
+		text colour = colour white
+		if owned <> 0
+			fill colour = colour enhanced owned
+		end
+		if i == upgrade selection
+			zombie_host_fill (x - 4, y - 4, 258, 38, colour white)
+			if owned <> 0
+				fill colour = colour red
+			else
+				fill colour = colour menu select
+				text colour = colour black
+			end
+		end
+		zombie_host_fill (x, y, 250, 30, fill colour)
+		draw enhanced upgrade label (i, x + 8, y + 8, text colour)
+		zombie_host_label_colour ("R", x + 198, y + 12, 1, text colour)
+		draw rank digit (upgrade rank (i), x + 207, y + 12, text colour)
+		zombie_host_label_colour ("M", x + 222, y + 12, 1, text colour)
+		draw rank digit (upgrade max rank (i), x + 231, y + 12, text colour)
+		++i
+	end
+	zombie_host_label_centered ("A: SELECT   B OR START: CANCEL", 320, 346, 2)
+end
+
+// The farm art is see-through above the hills. The original sky and sun or
+// moon go behind it. At night only the ground is shaded: the night sky art is
+// already dark, and the moon and stars should stay bright. Used by Enhanced and
+// by the menus; Classic draws its own unshaded copy.
+func draw farm backdrop (night: int, time: int)
+	zombie_host_sprite (art sky, 0, night * 205, 640, 205, 0, 0, 0)
+	zombie_host_sprite (art sunmoon, 0, night * 151, 151, 151,
+		400 * time / enhanced daytime - 130,
+		250 * time / enhanced daytime - 130, 0)
+	zombie_host_layer_draw (night)
+end
+
+func draw enhanced game
 	def i = 0
 	def living = 0
 	def player state = 0
@@ -2784,7 +5494,7 @@ func draw game
 	def status rapid = 0
 	def pig carried draw = 0
 	def laser end x = 0
-	def night = (day time / 30000) % 2
+	def night = (day time / enhanced daytime) % 2
 	if player damage boost time > 0
 		status damage = 1
 	end
@@ -2800,20 +5510,19 @@ func draw game
 	if player rapid time > 0
 		status rapid = 1
 	end
-	if player shoot time > 0 ||
-	   (enhanced mode == 0 && player classic shooting <> 0)
+	if player shoot time > 0
 		player state = 2
 	elsif player moving <> 0
 		player state = 1
 	end
-	zombie_host_background (night)
+	draw farm backdrop (night, day time % enhanced daytime)
 	if yeti distraction active <> 0
 		zombie_host_yeti (yeti x, yeti y)
 	end
 	if farmer easter egg active <> 0
 		zombie_host_farmer (farmer easter egg x, farmer easter egg y)
 	end
-	if enhanced mode <> 0 && upgrade rank (3) > 0
+	if upgrade rank (3) > 0
 		laser end x = laser stop x
 		zombie_host_laser (player x, player y, player direction, laser end x)
 	end
@@ -2830,12 +5539,6 @@ func draw game
 			zombie_host_cow_pie (cow pie x[i], cow pie y[i], (cow pie pulse[i] / 250) % 2)
 		end
 		++i
-	end
-	if chipper time > 0
-		zombie_host_chipper (chipper x, chipper y, chipper direction)
-	end
-	if mower time > 0
-		zombie_host_mower (mower x, mower y, mower direction)
 	end
 	if squirrel active <> 0
 		zombie_host_squirrel (squirrel x, squirrel y, squirrel frame,
@@ -2870,11 +5573,7 @@ func draw game
 	while i < max zombies
 		if zombie active[i] <> 0 && zombie y[i] < player y
 			++living
-			hit = 0
-			if zombie hit time[i] > 0
-				hit = 1
-			end
-			zombie_host_zombie (zombie type[i], zombie mutation[i], zombie x[i], zombie y[i], zombie frame[i], 0, hit, zombie direction[i])
+			draw enemy (i)
 		end
 		++i
 	end
@@ -2893,16 +5592,13 @@ func draw game
 		zombie_host_dog (dog x, dog y, dog frame, dog direction,
 			dog life, dog max health, hit)
 	end
+	draw farm helpers (0)
 	zombie_host_player (player x, player y, player frame, player direction, player state)
 	i = 0
 	while i < max zombies
 		if zombie active[i] <> 0 && zombie y[i] >= player y
 			++living
-			hit = 0
-			if zombie hit time[i] > 0
-				hit = 1
-			end
-			zombie_host_zombie (zombie type[i], zombie mutation[i], zombie x[i], zombie y[i], zombie frame[i], 0, hit, zombie direction[i])
+			draw enemy (i)
 		end
 		++i
 	end
@@ -2921,6 +5617,13 @@ func draw game
 		zombie_host_dog (dog x, dog y, dog frame, dog direction,
 			dog life, dog max health, hit)
 	end
+	draw farm helpers (1)
+	if chipper time > 0 && chipper spray time > 0
+		draw chipper spray
+	end
+	draw stare
+	draw ally
+	draw regrowth
 	zombie_host_player_status (player x, player y, status damage,
 		status poison, status cripple, status speed, status rapid)
 	if dialogue time > 0
@@ -2933,20 +5636,127 @@ func draw game
 		end
 		++i
 	end
+	zombie_host_hud (player score, player life, player level, night, living,
+		pig event started, pig saved count, player ammo, player ammo max)
+	if upgrade pending <> 0 && upgrade menu == 0
+		zombie_host_upgrade_waiting (0)
+	end
+	draw ally status
+end
+
+func arrival gap: int
+	def gap: int
+	gap = spawn start gap * (spawn halving time / 1000) /
+		((spawn halving time + day time) / 1000)
+	if gap < spawn gap floor
+		gap = spawn gap floor
+	end
+	return gap
+end
+
+// One frame of the Enhanced game.
+func update enhanced game (keys: dword, elapsed: int)
+	record history (elapsed)
+	update ally (elapsed)
+	update stare (elapsed)
+	update enhanced player (keys, elapsed)
+	update dialogue (elapsed)
+	update enhanced bullets (elapsed)
+	if pig event started == 0
+		pig event time += elapsed
+		if pig event time > 24000
+			spawn rescue pigs
+		end
+	end
+	update rescue pigs (elapsed)
+	update dog (elapsed)
+	update farm helpers (elapsed)
+	update time stop (elapsed)
+	update squirrel (elapsed)
+	update farmer easter egg (elapsed)
+	if pig event started <> 0 && wolf summoned == 0 && wolf active == 0
+		wolf spawn time += elapsed
+		if wolf spawn time > 12000
+			wolf spawn time = 0
+			spawn wolf
+			wolf summoned = 1
+		end
+	end
+	update wolf (elapsed)
+	update creature spawns (elapsed)
+	update enhanced zombies (elapsed)
+	update cow pies (elapsed)
+	update pickups (elapsed)
+	update regrowth (elapsed)
+	day time += elapsed
+	spawn time += elapsed
+	if spawn time > spawn interval
+		spawn time -= spawn interval
+		spawn enhanced zombie
+		spawn interval = arrival gap
+	end
+	pickup spawn time += elapsed
+	if pickup spawn time > pickup spawn interval
+		pickup spawn time -= pickup spawn interval
+		spawn pickup
+		pickup spawn interval = 4000 + random number (4000)
+	end
+	// If anything in this frame finished him, the yeti may yet step in.
+	try yeti save
+	if player game over <> 0
+		return
+	end
+	if upgrade pending == 0 && player score >= player next level
+		player level += 1
+		player next level += 400 + player level * 125
+		spawn time = -level breather
+		player life += player life max * level up heal / 100
+		if player life > player life max
+			player life = player life max
+		end
+		if upgrades remain <> 0
+			upgrade pending = 1
+			upgrade menu = 1
+		end
+	end
+end
+
+///////////////////////////////////////////////////////////////////////////////
+// SHARED SHELL: launcher, settings, scores, pause, game over, and main loop.
+///////////////////////////////////////////////////////////////////////////////
+
+func draw game
 	if enhanced mode == 0
-		zombie_host_hud (player score, player life, player level, night, living,
-			0, 0, 0, 0)
+		draw classic game
 	else
-		zombie_host_hud (player score, player life, player level, night, living,
-			pig event started, pig saved count, player ammo, player ammo max)
+		draw enhanced game
 	end
 	if upgrade menu <> 0
-		zombie_host_upgrade (upgrade selection, upgrade mask, upgrade ranks,
-			enhanced mode)
+		if enhanced mode == 0
+			draw classic upgrade menu
+		else
+			draw enhanced upgrade menu
+		end
 	end
 	if player game over <> 0
 		zombie_host_game_over (player score, game over selection)
 	end
+end
+
+func stop all samples
+	zombie_host_wave_stop (channel surround)
+	zombie_host_wave_stop (channel zombie)
+	zombie_host_wave_stop (channel hit)
+	zombie_host_wave_stop (channel player)
+end
+
+func back to launcher
+	stop all samples
+	zombie_host_layer_reset (art farm)
+	player game over = 0
+	paused = 0
+	screen = screen launcher
+	menu selection = 0
 end
 
 func load settings
@@ -3015,53 +5825,69 @@ func update game over (keys: dword)
 		end
 	end
 	if (keys & key b) <> 0 && (last keys & key b) == 0
-		player game over = 0
-		screen = screen launcher
-		menu selection = 0
+		back to launcher
 		return
 	end
 	if (keys & key a) <> 0 && (last keys & key a) == 0
 		if game over selection == 0
 			start game (enhanced mode)
 		else
-			player game over = 0
-			screen = screen launcher
-			menu selection = 0
+			back to launcher
 		end
 	end
 end
 
+// Entries are Resume, then Choose Upgrade while a cancelled offer is waiting,
+// then Exit to Main Menu. Classic discards an offer when it is cancelled, so it
+// only ever has the first and last.
 func update paused (keys: dword)
-	if ((keys & key up) <> 0 && (last keys & key up) == 0) ||
-	   ((keys & key down) <> 0 && (last keys & key down) == 0)
-		if pause selection == 0
-			pause selection = 1
-		else
-			pause selection = 0
-		end
+	def entries = 2
+	if upgrade pending <> 0
+		entries = 3
 	end
-	if (keys & key start) <> 0 && (last keys & key start) == 0
+	if key pressed (keys, key up) <> 0
+		pause selection = (pause selection + entries - 1) % entries
+	end
+	if key pressed (keys, key down) <> 0
+		pause selection = (pause selection + 1) % entries
+	end
+	if key pressed (keys, key start) <> 0
 		paused = 0
 		return
 	end
-	if (keys & key a) <> 0 && (last keys & key a) == 0
+	if key pressed (keys, key a) <> 0
 		if pause selection == 0
 			paused = 0
+		elsif pause selection == 1 && entries == 3
+			paused = 0
+			upgrade menu = 1
 		else
 			// Leaving pause abandons the run without recording its score.
 			player score = 0
-			player game over = 0
-			paused = 0
-			screen = screen launcher
-			menu selection = 0
+			back to launcher
 		end
 	end
 end
 
+// The menus use the Enhanced art set, with the farm at night behind them.
+func load menu art
+	zombie_host_set_mode (1)
+	zombie_host_layer_reset (art farm)
+	menu art loaded = 1
+end
+
+func draw menu backdrop
+	draw farm backdrop (1, enhanced daytime * 3 / 5)
+end
+
 func start game (mode: int)
+	stop all samples
 	if zombie_host_set_mode (mode) <> 0
+		// Stay on the menu; the two modes never borrow each other's art.
+		load menu art
 		return
 	end
+	menu art loaded = mode
 	enhanced mode = mode
 	reset game
 	screen = screen game
@@ -3092,6 +5918,7 @@ func update launcher (keys: dword)
 			high score selection = 0
 			screen = screen high scores
 		elsif menu selection == 4
+			help page = help controls
 			screen = screen help
 		else
 			quit requested = 1
@@ -3190,11 +6017,118 @@ func update settings (keys: dword)
 	end
 end
 
+// HOW TO PLAY: three pages, turned with L1 and R1. Text is the menu font at
+// twice size, so a line holds 37 characters from the left margin.
+func draw help line (text: [] char, y: int)
+	zombie_host_label (text, 104, y, 2)
+end
+
+// One row of the two-column control table.
+func draw help control (control: [] char, action: [] char, y: int)
+	zombie_host_label (control, 110, y, 2)
+	zombie_host_label (action, 330, y, 2)
+end
+
+func draw help tabs
+	def x = 154
+	def width = 104
+	if help page == help classic
+		x = 274
+		width = 92
+	elsif help page == help enhanced
+		x = 382
+		width = 104
+	end
+	zombie_host_fill (x, 97, width, 24, colour tab)
+	zombie_host_label ("L1", 108, 102, 2)
+	zombie_host_label ("CONTROLS", 158, 102, 2)
+	zombie_host_label ("CLASSIC", 278, 102, 2)
+	zombie_host_label ("ENHANCED", 386, 102, 2)
+	zombie_host_label ("R1", 508, 102, 2)
+	zombie_host_fill (104, 130, 432, 2, colour white)
+end
+
+func draw help controls
+	draw help control ("D-PAD", "MOVE", 152)
+	draw help control ("A", "FIRE OR SELECT", 184)
+	draw help control ("B", "CANCEL MENUS", 216)
+	draw help control ("START", "PAUSE GAME", 248)
+	draw help control ("L1 R1", "TURN HELP PAGES", 280)
+	draw help control ("SELECT + START", "EXIT TO FRONTEND", 312)
+	draw help line ("THE PAUSE AND GAME OVER SCREENS", 350)
+	draw help line ("CAN RETURN TO THE MAIN MENU.", 372)
+end
+
+func draw help classic rules
+	draw help line ("THE ORIGINAL GAME.", 146)
+	draw help line ("HOLD A TO FIRE. YOU STAND STILL", 180)
+	draw help line ("WHILE FIRING, BUT CAN STILL TURN.", 202)
+	draw help line ("WATCH THE GUN WARM BAR. AFTER AN", 236)
+	draw help line ("OVERHEAT, LET GO OF A OR PRESS A", 258)
+	draw help line ("DIRECTION AGAIN TO WALK.", 280)
+	draw help line ("ADDED TO THE ORIGINAL: ZOMBIE", 314)
+	draw help line ("BITES, PAUSE, AND A WAY TO CANCEL", 336)
+	draw help line ("AN UPGRADE OFFER.", 358)
+end
+
+func draw help enhanced rules
+	draw help line ("CARRY THE PIGLETS TO THE BARN.", 146)
+	draw help line ("SHOOT THE WOLF TO SLOW HIM DOWN.", 180)
+	draw help line ("SAVE ALL THREE PIGLETS BEFORE YOU", 202)
+	draw help line ("CAN HURT HIM.", 224)
+	draw help line ("IF YOU CANCEL AN UPGRADE, IT", 258)
+	draw help line ("WAITS FOR YOU. PRESS START, THEN", 280)
+	draw help line ("PICK CHOOSE UPGRADE.", 302)
+	draw help line ("DAY AND NIGHT CHANGE ONLY HOW THE", 336)
+	draw help line ("FIELD LOOKS.", 358)
+	draw help line ("TIME STOP BRINGS A YETI FRIEND.", 380)
+end
+
+func draw help screen
+	zombie_host_fill (78, 48, 484, 385, colour panel edge)
+	zombie_host_fill (83, 53, 474, 375, colour panel)
+	zombie_host_label_centered ("HOW TO PLAY", 320, 68, 2)
+	draw help tabs
+	if help page == help controls
+		draw help controls
+	elsif help page == help classic
+		draw help classic rules
+	else
+		draw help enhanced rules
+	end
+	zombie_host_label_centered ("A OR B: BACK", 320, 402, 2)
+end
+
 func update help (keys: dword)
+	if key pressed (keys, key l1) <> 0
+		help page = (help page + help pages - 1) % help pages
+	end
+	if key pressed (keys, key r1) <> 0
+		help page = (help page + 1) % help pages
+	end
 	if ((keys & key a) <> 0 && (last keys & key a) == 0) ||
 	   ((keys & key b) <> 0 && (last keys & key b) == 0) ||
 	   ((keys & key start) <> 0 && (last keys & key start) == 0)
 		screen = screen launcher
+	end
+end
+
+// One frame of a run, including its pause, level-up and game-over states.
+func update run (keys: dword, elapsed: int)
+	if player game over <> 0
+		update high score
+		update game over (keys)
+	elsif upgrade menu <> 0
+		update upgrade (keys)
+	elsif paused <> 0
+		update paused (keys)
+	elsif key pressed (keys, key start) <> 0
+		paused = 1
+		pause selection = 0
+	elsif enhanced mode == 0
+		update classic game (keys, elapsed)
+	else
+		update enhanced game (keys, elapsed)
 	end
 end
 
@@ -3214,6 +6148,7 @@ public [name="c"] func main (argc: int, argv: [] string)
 	settings selection = 0
 	high score selection = 0
 	enhanced mode = 1
+	load menu art
 	quit requested = 0
 	last keys = 0:d
 	last = zombie_host_time_ms (0)
@@ -3231,111 +6166,40 @@ public [name="c"] func main (argc: int, argv: [] string)
 			if elapsed > 50
 				elapsed = 50
 			end
+			// A Classic run leaves its own art loaded.
+			if screen <> screen game && menu art loaded == 0
+				load menu art
+			end
 			if screen == screen launcher
 				update launcher (keys)
-				zombie_host_launcher (menu selection)
+				if screen <> screen game
+					draw menu backdrop
+					zombie_host_launcher (menu selection)
+				end
 			elsif screen == screen settings
 				update settings (keys)
+				draw menu backdrop
 				zombie_host_settings_menu (settings selection, sound volume,
 					music volume, global volume, dialogue enabled)
 			elsif screen == screen high scores
 				update high scores (keys)
+				draw menu backdrop
 				zombie_host_high_score_menu (high score selection, high score classic,
 					high score enhanced)
 			elsif screen == screen help
 				update help (keys)
-				zombie_host_help (0)
+				draw menu backdrop
+				draw help screen
 			else
-			if player game over <> 0
-				update high score
-				update game over (keys)
-			elsif upgrade menu <> 0
-				update upgrade (keys)
-		elsif paused <> 0
-			update paused (keys)
-			else
-			if (keys & key start) <> 0 && (last keys & key start) == 0
-				if upgrade pending <> 0
-					upgrade menu = 1
-				else
-					paused = 1
-					pause selection = 0
-				end
-				else
-					update player (keys, elapsed)
-					update dialogue (elapsed)
-					update bullets (elapsed)
-					if enhanced mode <> 0 && pig event started == 0
-						pig event time += elapsed
-						if pig event time > 24000
-							spawn rescue pigs
-						end
-					end
-					update rescue pigs (elapsed)
-					update dog (elapsed)
-					update farm helpers (elapsed)
-					update time stop (elapsed)
-					update squirrel (elapsed)
-					update farmer easter egg (elapsed)
-					if pig event started <> 0 && wolf summoned == 0 && wolf active == 0
-						wolf spawn time += elapsed
-						if wolf spawn time > 12000
-							wolf spawn time = 0
-							spawn wolf
-							wolf summoned = 1
-						end
-					end
-					update wolf (elapsed)
-					update zombies (elapsed)
-					update cow pies (elapsed)
-					update pickups (elapsed)
-					day time += elapsed
-					spawn time += elapsed
-					if spawn time > spawn interval
-						spawn time -= spawn interval
-						spawn zombie
-						if enhanced mode == 0
-							spawn interval -= spawn interval * 4 / 1000
-							if spawn interval < 1
-								spawn interval = 1
-							end
-						elsif spawn interval > 500
-							spawn interval -= 10
-						end
-					end
-					pickup spawn time += elapsed
-					if pickup spawn time > pickup spawn interval
-						pickup spawn time -= pickup spawn interval
-						spawn pickup
-						pickup spawn interval = 4000 + random number (4000)
-					end
-					if upgrade pending == 0
-						if enhanced mode == 0
-							if player score > player next level
-								player level += 1
-								player next level *= 2
-								if upgrades remain <> 0
-									upgrade pending = 1
-									upgrade menu = 1
-								end
-							end
-						else
-							if player score >= player next level
-								player level += 1
-								player next level += 400 + player level * 125
-								if upgrades remain <> 0
-									upgrade pending = 1
-									upgrade menu = 1
-								end
-							end
-						end
+				update run (keys, elapsed)
+				// A frame that leaves the run keeps the last picture; the
+				// menu is drawn on the next one, with its own art loaded.
+				if screen == screen game
+					draw game
+					if paused <> 0
+						zombie_host_pause (pause selection, upgrade pending)
 					end
 				end
-			end
-			draw game
-			if paused <> 0
-				zombie_host_pause (pause selection)
-			end
 			end
 			if quit requested <> 0
 				running = 0
