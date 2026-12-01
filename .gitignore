@@ -1,6 +1,7 @@
 # Reproducible local build and deployment output
 /zinc/build/
 /zinc/dist/
+/zinc/build.local.sh
 
 # Legacy checkout metadata and distribution archives
 **/.svn/

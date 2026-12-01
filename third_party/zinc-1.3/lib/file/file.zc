@@ -1,0 +1,68 @@
+///////////////////////////////////////////////////////////////////////////////
+// file - file functions
+///////////////////////////////////////////////////////////////////////////////
+
+import "base/types"
+import "text/string"
+import "bundle/memory-bundle"
+import "bundle/string-bundle"
+import "libc/io"
+
+public enum file error
+
+	file ok
+	file err cant openout
+	file err cant write 
+
+end
+
+//-----------------------------------------------------------------------------
+// Write a buffer
+//-----------------------------------------------------------------------------
+public func write content (filename: string, base: string, len: size)
+
+	def f = fopen (filename, "wb")
+	if is nil (f) 
+		return file err cant openout
+	end
+	  
+	def res = fwrite (base, len, 1, f)
+	
+	fclose (f)
+	
+	if res==0 
+		return file err cant write
+	end
+	  
+	return file ok
+end
+
+//-----------------------------------------------------------------------------
+// Test if a file exists
+//-----------------------------------------------------------------------------
+public func file exists (filename: string)
+	return file_exists (filename) <> 0
+end
+
+//-----------------------------------------------------------------------------
+// Extract the path of a filename
+//-----------------------------------------------------------------------------
+public func file path (bundle: memory bundle, filename: string)
+
+	def occurence = last occurrence (filename, path separator)
+	if is nil (occurence) 
+		return empty string
+	end
+	
+	return new string (bundle, filename, occurence - filename)
+
+end
+
+//-----------------------------------------------------------------------------
+// Convert to os valid name
+//-----------------------------------------------------------------------------
+public func to OS name(filename: string)
+
+	convert full name (filename)
+	
+end

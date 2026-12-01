@@ -1,0 +1,3533 @@
+//[c]module - objects to store the information of a module
+//[c]
+//[c]Zinc - Compiler for the zinc programming language
+//[c]Copyright (C) 2005-08 Marc Kerbiquet
+//[c]
+//[c]This program is free software; you can redistribute it and/or modify
+//[c]it under the terms of the GNU General Public License as published by
+//[c]the Free Software Foundation; either version 2 of the License, or
+//[c](at your option) any later version.
+//[c]
+//[c]This program is distributed in the hope that it will be useful,
+//[c]but WITHOUT ANY WARRANTY; without even the implied warranty of
+//[c]MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//[c]GNU General Public License for more details.
+//[c]
+//[c]You should have received a copy of the GNU General Public License
+//[c]along with this program; if not, write to the Free Software
+//[c]Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+//[c]
+import "constants"
+import "base/types"
+import "base/numbers"
+import "base/memory-allocator"
+import "bundle/memory-bundle"
+import "bundle/list-bundle"
+import "bundle/string-bundle"
+import "text/string"
+import "text/string-buffer"
+import "collection/dictionary"
+import "collection/collection"
+
+import "parser/parser"
+
+//[of]:constants
+//[of]:type id
+public enum type id
+
+	t unknown
+
+	t void
+	t nil
+	
+	t bool
+	t char
+	t wchar
+	
+	t byte
+	t word
+	t dword
+	t qword
+	t octet
+	t short
+	t int
+	t long
+	
+	t enum
+	
+	t pointer
+	t struct
+	t union
+	t array
+	t func
+
+	t redirect
+
+end
+//[cf]
+//[of]:flags
+equ TFL STRUCTURE = 0x00002
+equ TFL ARRAY = 0x00004
+equ TFL INTEGER = 0x00008
+equ TFL SIGNED = 0x00010
+equ TFL LVALUE = 0x00020
+equ TFL EXPOSE = 0x00040
+equ TFL USED = 0x00080
+
+equ TFL RESOLVED = 0x40000000
+equ TFL RESOLVING = 0x80000000
+
+equ TFL STRUCORARR = (TFL STRUCTURE|TFL ARRAY)
+//[cf]
+//[of]:definition code
+//[c]Definition opcodes
+//[c]It is the primitives of the language.
+//[c]
+public enum definition code
+
+	d argument      // argument variable
+	d variable      // global/local variable
+	d attribute     // structure attribute
+	d function       // user function
+	d iterator      // user iterator
+	d enumitem      // enum item (integer constant)
+	
+	d break         // 'break' builtin function
+	d continue      // 'continue' builtin function
+	d is nil        // is nil(x) builtin function
+	d not nil       // not nil(x) builtin function
+	
+	// -- Internal defines --
+	// these primitives  are expanded by the parser
+	d super         // super(x) builtin function
+	d equate        // equ
+	d nil           // "nil" constant
+	d true          // "true" constant
+	d false         // "false" constant
+	d extension
+	
+	d eq 
+	d ne 
+	d le 
+	d lt 
+	d ge 
+	d gt 
+	
+	d and 
+	d or 
+	d xor 
+	d not 
+	
+	d add 
+	d sub 
+	d mul 
+	d div 
+	d mod 
+	d shl 
+	d shr 
+	
+	d pos 
+	d neg 
+
+	d bool and 
+	d bool or 
+	d bool xor 
+	d bool not 
+	d bool andand 
+	d bool oror 
+	d bool eq 
+	d bool ne 
+	
+	d pointer eq 
+	d pointer ne 
+	d pointer le 
+	d pointer lt 
+	d pointer ge 
+	d pointer gt 
+	
+	d assign 
+	d assign add 
+	d assign sub 
+	d assign mul 
+	d assign div 
+	d assign mod 
+	d assign shl 
+	d assign shr 
+	d assign and 
+	d assign or  
+	d assign xor 
+	d assign neg 
+	d assign not 
+	
+	d pre inc 
+	d pre dec 
+	d post inc 
+	d post dec 
+	
+	d pointer assign 
+	d pointer at 
+	
+	d array at 
+	d array add 
+	d array sub 
+	d array diff 
+	d array pre inc 
+	d array pre dec 
+	d array post inc 
+	d array post dec 
+	d array assign add 
+	d array assign sub
+
+end
+//[cf]
+//[of]:expression code
+public enum expression code
+
+	e unknown		// an un-resolved definition
+
+	e litteral integer		// all integers (including bool, chars and enums)
+	e litteral string
+	e definition
+	e function reference
+	e initializer
+	e block
+	e sequence
+
+	e import
+	e define variable
+	e define function
+
+	e primitive return
+	e primitive while
+	e primitive repeat
+	e primitive switch
+	e primitive if
+	e primitive cond
+	e primitive cast
+	e primitive invoke
+
+	e ignore
+
+	// internal in parser
+	e primitive yield
+end
+//[cf]
+//[cf]
+//[of]:structures
+//[c]All structures to build a module object.
+//[c]
+//[of]:set of directives
+public struct set of directives
+	bundle: memory bundle
+	parent: set of directives
+	directives: local collection
+end
+//[cf]
+//[of]:directive
+struct directive: local element
+	name: string
+	value: string
+end
+//[cf]
+
+//[of]:type
+public struct type
+	bundle: memory bundle
+	id: type id
+	flags: dword
+	default size: dword
+	default align: dword
+	hash code: int
+	ptr: type
+end
+//[cf]
+//[of]:	named type
+//[c]A type having a name
+//[c]
+//[c]	It is an abstract class
+//[c]
+//[c]	can be 
+//[c]	- enum
+//[c]	- struct / union
+//[c]	- builtin
+//[c]	- typedef
+//[c]
+public struct named type: local type
+	
+	// name of the type
+	name : string
+
+	// source (valid until resolved)
+	source : node
+
+	// module of definition
+	// (nil for builtin types)
+	module : object
+	
+	// line of definition
+	// (undefined for builtin types)
+	line : int
+	
+end
+//[cf]
+//[of]:		enumeration type
+public struct enumeration type: local named type
+	// the enum is defined
+	defined: bool
+end
+//[cf]
+//[of]:		structure type
+public struct structure type: local named type
+
+	// the original name (without 'local' prefix)
+	short name: string
+
+	// list of attributes
+	attributes: attribute
+	
+	// the structure is defined
+	defined: bool
+	
+	// the parent structure or nil
+	parent type: type
+	
+	// signature for accessors on pointer
+	signature: signature
+	
+	// directives
+	directives: set of directives
+
+	///////////////////////////////////////////////////////////////////////////
+	// C Dump
+	///////////////////////////////////////////////////////////////////////////
+
+	// imported name
+	extern name: string
+	
+end
+//[cf]
+//[of]:		builtin type
+struct builtin type: local named type
+	// empty
+end
+//[cf]
+//[of]:		redirect type
+public struct redirect type: local named type
+
+	// the right part of the typedef
+	source type : type
+	
+	// the real type
+	// It can't be a typedef, it is the type found when following
+	// all typedefs.
+	real type : type
+
+end
+//[cf]
+//[of]:	pointer type
+public struct pointer type: local type
+	target type: type
+end
+//[cf]
+//[of]:	array type
+public struct array type: local type
+
+	// type of the array
+	array type: type
+	
+	// number of item in the array
+	array size: int
+
+end
+//[cf]
+//[of]:	function type
+public struct function type: local type
+
+	// type of the function
+	returned type: type
+	
+	// signature of the function
+	signature: signature
+
+end	
+//[cf]
+
+//[of]:definition
+//[c]name
+//[c]	The name of the definition
+//[c]	- the name of a variable
+//[c]	- the name of a attribute
+//[c]	- the name of a function
+//[c]	
+//[c]signature
+//[c]	The signature
+//[c]	- variables have an empty signature
+//[c]	
+//[c]type
+//[c]	The type of the definition
+//[c]	- the type of the variable
+//[c]	- the return type of a function (void for procecures)
+//[c]	
+//[c]opcode
+//[c]	The code to identify the definition
+//[c]	(variable, function, builtin function, ...)
+//[c]	
+//[c]lvalue
+//[c]	if true, an expression based on this definition
+//[c]	can be assigned (=, +=, *=, ...)
+//[c]	
+//[c]used
+//[c]	true if the definition is used by something that
+//[c]	is also used (and so on...).
+//[c]	The parser just initializes it to false. The code
+//[c]	generator will determine if this definition is
+//[c]	used or not.
+//[c]	
+//[c]expose
+//[c]	true if the definition must be visible outside of the module
+//[c]
+//[c]Extra information for variables and functions are stored in a subclass
+//[c]of Definition. See Variable, Function, Attribute
+//[c]
+public struct definition : local element
+
+	name: string
+	signature: signature
+	type: type
+	opcode: definition code
+
+	resolve status:
+		enum
+			rs unresolved
+			rs resolving
+			rs resolved
+			rs invalid
+		end
+
+	lvalue: bool
+	expose: bool
+	used: bool
+
+	module: object
+	line: int
+
+	source: node
+
+end
+//[cf]
+//[of]:	attribute
+public struct attribute : local definition
+
+	// the structure that includes this attribute
+	structure: structure type     
+	
+	// the original type
+	storage type: type
+
+end
+//[cf]
+//[of]:	variable
+public struct variable : local definition
+
+	// directives
+	directives: set of directives
+
+	// initial value
+	initial value: expression
+	
+	// proxy to initialize the reference
+	proxy: expression
+	
+	// if false, the variable is imported
+	defined: bool
+	
+	// the original type
+	storage type: type
+	
+	// reference to 
+	//   - a variable
+	//   - a litteral string
+	//   - an initializer
+	// the code generator will replace the variable
+	// by this expression
+	reference: expression
+	
+	
+	// Local variables of iterators are redirected
+	// to the real local variable
+	redirect: variable
+
+	///////////////////////////////////////////////////////////////////////////
+	// C Dump
+	///////////////////////////////////////////////////////////////////////////
+
+	// name for import
+	extern name: string
+
+	// function containing the variable	
+	function: function
+
+end
+//[cf]
+//[of]:	argument
+public struct argument: local definition
+
+	// the argument is a returned argument (can be hidden)
+	is return: bool
+	
+	// -- Expand time info --
+	// This expression is for equate or iterator arguments:
+	// Each time the argument is evaluated, it is replaced
+	// by the following expression.
+	substitute: expression
+
+end
+//[cf]
+//[of]:	equate
+public struct equate: local definition
+
+	// arguments
+	arguments: argument
+	
+	// value of the equate
+	value: expression
+
+end
+//[cf]
+//[of]:	enumeration item
+public struct enumeration item: local definition
+	value: int
+end
+//[cf]
+//[of]:	iterator
+public struct iterator: local definition
+
+	// arguments
+	arguments: argument
+	
+	// the body of the function
+	instructions: expression
+	
+	// signature of the first found yield
+	yield signature: signature
+
+	// -- Expand time info --
+	block: expression
+	parameters: collection of arguments
+
+end
+//[cf]
+//[of]:	function
+public struct function: local definition
+
+	// bundle
+	private bundle:  memory bundle
+
+	// directives
+	directives: set of directives
+
+	// arguments
+	arguments: argument
+	
+	// the body of the function
+	instructions: expression
+	
+	// the function is defined
+	private defined: bool
+	
+	// type of the reference on this function (cache)
+	private ref type: type
+	
+	///////////////////////////////////////////////////////////////////////////
+	// For c-dump
+	///////////////////////////////////////////////////////////////////////////
+	
+	// public name of the function
+	extern name: string
+	
+	// local variables
+	variables: local list
+	
+end
+//[cf]
+//[of]:	extension
+public struct extension: local definition
+	definition: definition
+	arguments: argument
+end
+//[cf]
+
+//[of]:expression
+public struct expression: local element
+	type: type
+	opcode: expression code
+	lvalue: bool
+	user data: -> void
+end
+//[cf]
+
+//[of]:signature
+public struct signature
+	number of types: int
+end
+//[cf]
+//[of]:type dictionary
+public struct type dictionary: local dictionary
+	//empty
+end
+//[cf]
+//[of]:definition dictionary
+struct definition head
+	first: definition item
+	name: string
+	signature: signature
+end
+
+public struct definition item
+	next: definition item
+	value: definition
+end
+
+public struct definition dictionary: local dictionary
+end
+//[cf]
+//[of]:collection of arguments
+public struct collection of arguments: local collection
+end
+//[cf]
+//[of]:collection of expressions
+public struct collection of expressions: local collection
+	// empty
+end
+//[cf]
+
+//[of]:module
+public struct module
+
+	// fully qualified name that uniquely identify the module
+	// Required since the compiler does not use a dictionary
+	// but only a list
+	name: string
+	
+	// the module is being loaded.
+	// This flag is used to detect circular dependencies
+	loading: bool
+
+	// list of public imports
+	// When this module is imported, all the following
+	// modules must also be imported.
+	exposed imports: local list
+
+	// list of public definitions
+	exposed definitions: local list
+	
+	// list of public types
+	exposed types: local list
+
+	// list of program elements
+	elements: local collection of expressions
+	
+	///////////////////////////////////////////////////////////////////////////
+	// for c dump
+	///////////////////////////////////////////////////////////////////////////
+	scanned: bool
+
+end
+//[cf]
+//[cf]
+//[c]
+//[c]global initialization
+//[c]
+//[of]:initialize definition
+public func initialize definition
+	initialize definition dictionary
+end
+//[cf]
+//[of]:initialize type
+public func initialize type (bundle: memory bundle)
+	initialize signature
+	initialize builtin types (bundle)
+	initialize type dictionary
+end
+
+//[of]:initialize builtin types
+//[c]Builtin types
+//[c]
+//[c]The names
+//[c]
+public def tn nil = "nil type"
+public def tn void = "void"
+public def tn char = "char"
+public def tn achar = "achar"
+public def tn wchar = "wchar"
+public def tn tchar = "tchar"
+public def tn bool = "bool"
+public def tn byte = "byte"
+public def tn word = "word"
+public def tn dword = "dword"
+public def tn qword = "qword"
+public def tn octet = "octet"
+public def tn short = "short"
+public def tn int = "int"
+public def tn long = "long"
+//[c]
+//[c]The objects
+//[c]
+public def void type: named type
+public def nil type: named type
+public def char type: named type
+public def wchar type: named type
+public def bool type: named type
+public def byte type: named type
+public def word type: named type
+public def dword type: named type
+public def qword type: named type
+public def octet type: named type
+public def short type: named type
+public def int type: named type
+public def long type: named type
+public def string type: type
+public def wstring type: type
+
+public func initialize builtin types (bundle: memory bundle)
+
+	equ DEF = TFL LVALUE
+	equ INT = (TFL LVALUE | TFL INTEGER | TFL SIGNED)
+	equ UINT = (TFL LVALUE | TFL INTEGER)
+
+	nil type = new builtin type (bundle, t nil    , DEF , size of pointer , tn nil)
+	void type = new builtin type (bundle, t void   , DEF , -1            , tn void)
+	char type = new builtin type (bundle, t char   , DEF , sizeof(char)  , tn achar)
+	wchar type = new builtin type (bundle, t wchar   , DEF , sizeof(word)  , tn wchar)
+	bool type = new builtin type (bundle, t bool   , DEF , sizeof(bool)   , tn bool)
+	byte type = new builtin type (bundle, t byte   , UINT, sizeof(byte) , tn byte)
+	word type = new builtin type (bundle, t word   , UINT, sizeof(word), tn word)
+	dword type = new builtin type (bundle, t dword  , UINT, sizeof(dword)  , tn dword)
+	qword type = new builtin type (bundle, t qword  , UINT, sizeof(qword)  , tn qword)
+	octet type = new builtin type (bundle, t octet  , INT , sizeof(octet)  , tn octet)
+	short type = new builtin type (bundle, t short  , INT , sizeof(short) , tn short)
+	int type = new builtin type (bundle, t int    , INT , sizeof(int)   , tn int)
+	long type = new builtin type (bundle, t long    , INT , sizeof(long), tn long)
+
+	def char ary type = new array type (bundle, 0, char type)
+	string type = pointer (char ary type)
+	def wchar ary type = new array type (bundle, 0, wchar type)
+	wstring type = pointer (wchar ary type)
+
+end
+//[cf]
+//[cf]
+//[c]
+//[c]module
+//[c]
+//[of]:module
+//[of]:instance creation
+//[of]:new module
+public func new module (bundle: memory bundle, name: string)
+
+	def m = allocate (bundle, sizeof local module): module
+	
+	name (m) = name
+	loading (m) = false
+	initialize (exposed imports (m), bundle)
+	initialize (exposed definitions (m), bundle)
+	initialize (exposed types (m), bundle)
+	initialize (elements (m))
+
+	scanned (m) = false
+	
+	return m
+
+end
+//[cf]
+//[cf]
+//[of]:adding - removing
+//[of]:add (module)
+public equ add (m: module, c: module) = 
+	append (exposed imports (m), c)
+//[cf]
+//[of]:add (definition)
+public equ add (m: module, d: definition) = 
+	append (exposed definitions (m), d)
+
+//[cf]
+//[of]:add (type)
+public equ add (m: module, t: type) = 
+	append (exposed types (m), t)
+//[cf]
+//[of]:add (expression)
+public equ add (m: module, e: expression) = 
+	append (elements (m), e)
+//[cf]
+//[cf]
+//[cf]
+//[c]
+//[c]expressions
+//[c]
+//[of]:collection of expressions
+//[of]:initializing
+//[of]:collection of expressions
+public func collection of expressions (return c: collection of expressions)
+	initialize (super (c))
+end
+//[cf]
+//[cf]
+//[of]:enumerating
+//[of]:each
+public equ each (c: collection of expressions)
+	each (super (c)) ? e
+		yield (e: expression)
+	end
+end
+//[cf]
+//[cf]
+//[of]:accessing
+//[of]:first
+public equ first (c: collection of expressions) = 
+	first (super (c)):expression
+
+//[cf]
+//[of]:last
+public equ last (c: collection of expressions) = 
+	last (super (c)):expression
+
+//[cf]
+//[cf]
+//[of]:testing
+//[of]:match
+//[c]Compare the signature of a list of expressions to the signature
+//[c]of a definition.
+//[c]- Returns true if it matches
+//[c]- The number of arguments must have the same size as the signature of the defintion
+//[c]
+public func match (arguments: collection of expressions, definition: definition)
+
+	def s = signature (definition)
+	
+	def i = 0
+	each (arguments) ? e
+		def t1 = type (e)
+		def t2 = type (s, i)
+		if ~ match (t1, t2)
+			return false
+		end
+		++i
+	end
+	
+	return true
+
+end
+//[cf]
+//[cf]
+//[cf]
+//[of]:string expression
+public struct string expression: local expression
+	value: string
+end
+
+public func new string expression (
+		bundle: memory bundle,
+		type: type,
+		opcode: expression code,
+		value: string)
+	
+	def e = 
+		new expression (
+			bundle, 
+			sizeof local string expression, 
+			type, 
+			opcode) : string expression
+		
+	value (e) = value
+	return e
+
+end
+
+public func new litteral string expression (
+		bundle: memory bundle,
+		type: type,
+		value: string)
+	
+	return new string expression (bundle, type, e litteral string, value)
+
+end
+
+public equ is litteral string (e: expression) = opcode (e) == e litteral string
+public equ string value (e: expression) = value (e: string expression)
+//[cf]
+//[of]:long expression
+//[c]This object is used to store litteral integer expressions including
+//[c]booleans. Values are automatically extended to 32 bits.
+//[c]
+//[c]Litteral integers:
+//[c]	bool
+//[c]	int
+//[c]	short
+//[c]	octet
+//[c]	dword
+//[c]	word
+//[c]	byte
+//[c]	wchar
+//[c]	char
+//[c]	pointers
+//[c]	all enumerations
+//[c]
+public struct long expression: local expression
+	value: int
+end
+//[c]
+public func new litteral long expression (
+		bundle: memory bundle,
+		type: type,
+		value: dword)
+	
+	def e = allocate (bundle, sizeof local long expression):long expression
+	type (e) = type
+	opcode (e) = e litteral integer
+	lvalue (e) = false
+	value (e) = value:int
+	return e
+
+end
+//[c]
+public func new bool expression (bundle: memory bundle, value: bool)
+	return new litteral long expression (bundle, bool type, value:int)
+end
+//[c]
+public func new true expression (bundle: memory bundle)
+	return new litteral long expression (bundle, bool type, 1)
+end
+//[c]
+public func new false expression (bundle: memory bundle)
+	return new litteral long expression (bundle, bool type, 0)
+end
+//[c]
+public func new nil expression (bundle: memory bundle)
+	return new litteral long expression (bundle, nil type, 0)
+end
+//[c]
+public equ long value (e: expression) = value (e: long expression)
+public equ unsigned long value (e: expression) = unsigned (value (e: long expression))
+public equ is true (e: expression) = value (e:long expression) == 1
+public equ is false (e: expression) = value (e:long expression) == 0
+//[cf]
+//[of]:expression expression
+public struct expression expression: local expression
+	value: expression
+end
+//[c]
+public func new expression expression (
+		bundle: memory bundle,
+		type: type,
+		opcode: expression code,
+		value: expression)
+	
+	def e = allocate (bundle, sizeof local expression expression):expression expression
+	type (e) = type
+	opcode (e) = opcode
+	lvalue (e) = false
+	value (e) = value
+	return e
+
+end
+//[cf]
+//[of]:collection expression
+public struct collection expression: local expression
+	value: expression
+end
+//[c]
+public func new collection expression (
+		bundle: memory bundle,
+		type: type,
+		opcode: expression code,
+		value: collection of expressions)
+	
+	def e = allocate (bundle, sizeof local collection expression):collection expression
+	type (e) = type
+	opcode (e) = opcode
+	lvalue (e) = false
+	value (e) = first (value)
+	return e
+
+end
+//[cf]
+//[of]:variable expression
+public struct variable expression: local expression
+	value: variable
+end
+//[c]
+public func new variable expression (
+		bundle: memory bundle,
+		type: type,
+		opcode: expression code,
+		value: variable)
+	
+	def e = allocate (bundle, sizeof local variable expression):variable expression
+	type (e) = type
+	opcode (e) = opcode
+	lvalue (e) = false
+	value (e) = value
+	return e
+
+end
+//[cf]
+//[of]:function expression
+public struct function expression: local expression
+	value: function
+end
+//[c]
+public func new function expression (
+		bundle: memory bundle,
+		type: type,
+		opcode: expression code,
+		value: function)
+	
+	def e = 
+		new expression (
+			bundle, 
+			sizeof local function expression, 
+			type, 
+			opcode) : function expression
+		
+	value (e) = value
+	return e
+
+end
+//[cf]
+//[of]:module expression
+public struct module expression: local expression
+	value: module
+end
+//[c]
+public func new module expression (
+		bundle: memory bundle,
+		type: type,
+		opcode: expression code,
+		value: module)
+	
+	def e = 
+		new expression (
+			bundle, 
+			sizeof local module expression, 
+			type, 
+			opcode) : module expression
+		
+	value (e) = value
+	return e
+
+end
+//[cf]
+//[of]:condition expression
+public struct condition item: local element
+
+	condition: expression
+	block: expression
+
+end
+
+public equ next (c: condition item) = next sibling (c): condition item
+
+public func new condition (
+		bundle: memory bundle,
+		condition: expression,
+		block: collection)
+
+	def c = allocate (bundle, sizeof local condition item): condition item
+	
+	condition (c) = condition
+	block (c) = first (block): expression
+	return c
+
+end
+
+public struct condition expression: local expression
+	value: condition item
+end
+
+public func new condition expression (
+		bundle: memory bundle,
+		value: condition item)
+	
+	def e = 
+		new expression (
+			bundle, 
+			sizeof local condition expression, 
+			void type, 
+			e primitive if) : condition expression
+		
+	value (e) = value
+	return e
+
+end
+
+public equ each condition (e: condition expression)
+
+	def c = value (e)
+	while not nil (c)
+		yield (c)
+		c = next (c)
+	end
+
+end
+//[cf]
+//[of]:condition operator expression
+public struct condition operator expression: local expression
+	condition: expression
+	then expression: expression
+	otherwise expression: expression
+end
+//[c]
+public func new condition operator expression (
+		bundle: memory bundle,
+		type: type,
+		condition: expression,
+		then expression: expression,
+		otherwise expression: expression)
+	
+	def e = 
+		new expression (
+			bundle, 
+			sizeof local condition operator expression, 
+			type, 
+			e primitive cond) : condition operator expression
+		
+	condition (e) = condition
+	then expression (e) = then expression
+	otherwise expression (e) = otherwise expression
+	return e
+
+end
+//[cf]
+//[of]:definition expression
+public struct definition expression: local expression
+	definition: definition
+	arguments: expression
+end
+//[c]
+public func new definition expression (
+		bundle: memory bundle,
+		definition: definition,
+		arguments: collection of expressions,
+		type: type,
+		lvalue: bool)
+	
+	def e = allocate (bundle, sizeof local definition expression): definition expression
+	type (e) = type
+	opcode (e) = e definition
+	lvalue (e) = lvalue
+	definition (e) = definition
+	arguments (e) = first (arguments)
+	return e
+
+end
+//[c]
+public func new definition expression (
+		bundle: memory bundle,
+		definition: definition,
+		arguments: collection of expressions)
+	
+	def e = allocate (bundle, sizeof local definition expression): definition expression
+	type (e) = type (definition)
+	opcode (e) = e definition
+	lvalue (e) = lvalue (definition)
+	definition (e) = definition
+	arguments (e) = first (arguments)
+	return e
+
+end
+//[c]
+public func new definition expression (
+		bundle: memory bundle,
+		definition: definition,
+		arguments: expression)
+	
+	def e = allocate (bundle, sizeof local definition expression): definition expression
+	type (e) = type (definition)
+	opcode (e) = e definition
+	lvalue (e) = lvalue (definition)
+	definition (e) = definition
+	arguments (e) = arguments
+	return e
+
+end
+//[cf]
+//[of]:loop expression
+public struct loop expression: local expression
+	condition: expression
+	block: expression
+end
+//[c]
+public func new loop expression (
+		bundle: memory bundle,
+		condition: expression,
+		block: collection of expressions)
+	
+	def e = 
+		new expression (
+			bundle, 
+			sizeof local loop expression, 
+			void type, 
+			e primitive while) : loop expression
+		
+	condition (e) = condition
+	block (e) = first (block)
+	
+	return e
+
+end
+//[cf]
+//[of]:rept expression
+public struct rept expression: local expression
+	block: expression
+end
+//[c]
+public func new repeat expression (
+		bundle: memory bundle,
+		block: collection of expressions)
+	
+	def e = 
+		new expression (
+			bundle, 
+			sizeof local rept expression, 
+			void type, 
+			e primitive repeat) : rept expression
+		
+	block (e) = first (block)
+	
+	return e
+
+end
+//[cf]
+//[of]:yield expression
+public struct yield expression: local expression
+	arguments: expression
+	iterator: iterator
+end
+//[c]
+public func new yield expression (
+		bundle: memory bundle,
+		arguments: collection of expressions,
+		iterator: iterator)
+	
+	def e = 
+		new expression (
+			bundle, 
+			sizeof local yield expression, 
+			void type, 
+			e primitive yield): yield expression
+			
+	arguments (e) = first (arguments)
+	iterator (e) = iterator
+	return e
+
+end
+//[cf]
+//[of]:aswitch expression
+public struct constant: local element
+	value: int
+end
+
+public func new constant (bundle: memory bundle, value: int)
+	def c = allocate (bundle, sizeof local constant): constant
+	value (c) = value
+	return c
+end
+
+public struct aswitch item: local element
+	constants: constant
+	block: expression
+end
+
+public equ next (i: aswitch item) = next sibling (i): aswitch item
+
+public func new switch item (
+		bundle: memory bundle, 
+		constants: constant, 
+		block: collection)
+
+	def c = allocate (bundle, sizeof local aswitch item): aswitch item
+	
+	constants (c) = constants
+	block (c) = first (block): expression
+	return c
+
+end
+
+public func new switch item (
+		bundle: memory bundle, 
+		constants: collection, 
+		block: collection)
+
+	return new switch item (bundle, first (constants): constant, block)
+end
+
+public func new switch item (
+		bundle: memory bundle, 
+		block: collection)
+
+	def c = allocate (bundle, sizeof local aswitch item): aswitch item
+	
+	constants (c) = nil
+	block (c) = first (block): expression
+	return c
+
+end
+
+
+public struct aswitch expression: local expression
+	expression: expression
+	rules: aswitch item
+end
+
+public func new switch expression (
+		bundle: memory bundle,
+		expression: expression,
+		rules: collection)
+	
+	def e = 
+		new expression (
+			bundle, 
+			sizeof local aswitch expression, 
+			void type, 
+			e primitive switch) : aswitch expression
+		
+	expression (e) = expression
+	rules (e) = first (rules): aswitch item
+	
+	return e
+
+end
+
+public equ each rule (e: aswitch expression)
+	def i = rules (e)
+	while not nil (i)
+		yield (i)
+		i = next (i)
+	end
+end
+//[cf]
+//[of]:sequence expression
+public struct sequence expression: local expression
+	sequence: expression
+end
+//[c]
+public func new sequence expression (
+		bundle: memory bundle,
+		sequence: collection of expressions)
+	
+	def e = 
+		new expression (
+			bundle, 
+			sizeof local sequence expression, 
+			type (last (sequence)), 
+			e sequence) : sequence expression
+		
+	sequence (e) = first (sequence)
+	
+	return e
+
+end
+//[cf]
+//[of]:expression
+//[c]Expression - encode all kind of expressions found in source code:
+//[c]instructions, arithmetic expression, definitions (struct, func, ...)
+//[c]
+//[of]:instance creation
+//[of]:new expression
+public func new expression (
+		bundle: memory bundle,
+		size: size,
+		type: type,
+		opcode: expression code)
+	
+	def e = allocate (bundle, size):expression
+	type (e) = type
+	opcode (e) = opcode
+	lvalue (e) = false
+	return e
+
+end
+//[cf]
+//[of]:new ignore expression
+public func new ignore expression (bundle: memory bundle)
+	def e = allocate (bundle, sizeof local expression):expression
+	type (e) = void type
+	opcode (e) = e ignore
+	lvalue (e) = false
+	return e
+end
+//[cf]
+//[cf]
+//[of]:enumerating
+//[of]:each
+public equ each (first: expression)
+	def e = first
+	while not nil (e)
+		yield (e)
+		e = next (e)
+	end
+end
+//[cf]
+//[cf]
+//[of]:accessing
+//[of]:common type
+public equ common type (e1: expression, e2: expression) = 
+	common (type (e1), type (e2))
+
+//[cf]
+//[of]:next
+public equ next (e: expression) = 
+	next sibling (e) : expression
+//[cf]
+//[cf]
+//[of]:testing
+//[of]:is litteral
+public equ is litteral (e: expression) =
+	opcode (e) == e litteral integer
+//[cf]
+//[of]:are litterals
+public equ are litterals (e1: expression, e2: expression) = 
+	is litteral (e1) && is litteral (e2)
+//[cf]
+//[of]:is initializer
+public equ is initializer (e: expression) = 
+	opcode (e) == e initializer
+//[cf]
+//[of]:is function reference
+public equ is function reference (e: expression) = 
+	opcode (e) == e function reference
+//[cf]
+//[of]:is reference
+//[c]Returns true if the expression is a reference
+//[c]A reference is a variable which has been initialized
+//[c]using the form 'def a := <something>'.
+//[c]
+public func is reference (e: expression)
+	return (
+		opcode (e) == e definition && 
+		opcode (definition (e:definition expression)) == d variable &&
+		not nil (reference (definition (e:definition expression): variable)) )
+end
+//[cf]
+//[of]:is constant integer
+//[c]Test if the expression is a constant integer
+//[c]
+public equ is constant integer (e: expression) = 
+	is integer (type (e)) && is litteral (e)
+//[cf]
+//[of]:always return
+//[c]Tests if a block always return a value
+//[c]
+public func always return (block: expression): bool
+
+	each (block) ? e
+
+		def b = false
+		switch opcode (e)
+		case e primitive return
+			b = true
+			
+		case e primitive while
+			b = always return (block (e:loop expression))
+			
+		case e primitive repeat
+			b = always return (block (e:rept expression))
+			
+		case e primitive switch
+
+			def result = true
+			def has else block = false
+			def i = rules (e:aswitch expression)
+			while not nil (i)
+				if not nil (constants (i))
+					has else block = true
+				end
+				result &= always return (block (i))
+				i = next (i)
+			end
+			
+			// else block missing: a control path won't return
+			b = result & has else block
+			
+		case e primitive if
+
+			def result = true
+			def has else block = false
+			def i = value (e:condition expression)
+			while not nil (i)
+				if is nil (condition (i))
+					has else block = true
+				end
+				result &= always return (block (i))
+				i = next (i)
+			end
+			
+			// else block missing: a control path won't return
+			b = result & has else block
+				
+		case e block
+			b = always return (value (e:collection expression))
+			
+		end
+		
+		if b
+			return true
+		end
+		
+	end
+	
+	return false
+end
+//[cf]
+//[cf]
+//[cf]
+//[c]
+//[c]definitions
+//[c]
+//[of]:definition dictionary
+//[c]This dictionary associates a name + a signature to a definition object
+//[c]
+//[of]:definition item
+func initialize (item: definition item, d: definition)
+	next (item) = nil
+	value (item) = d
+end
+
+equ delete (item: definition item) = free memory (item)
+//[cf]
+//[of]:definition head
+//[of]:initialize - release
+//[of]:definition head
+func definition head (
+		first: definition item,
+		name: string,
+		signature: signature,
+		return d: definition head)
+
+	first (d) = first
+	name (d) = name
+	signature (d) = signature
+
+end
+//[cf]
+//[of]:release (definition head)
+func release (head: definition head)
+
+	def item = first (head)
+	while not nil (item)
+		def next = next (item)
+		free memory (item)
+		item = next
+	end
+
+end
+//[cf]
+//[cf]
+//[of]:accessing
+//[of]:hash
+func hash (head: definition head)
+	return (hash (name (head))<<4) + size(signature (head))
+end
+//[cf]
+//[of]:match
+func match (h1: definition head, h2: definition head)
+	return (
+		is equal (name (h1), name (h2)) && 
+		size (signature (h1)) == size (signature (h2)) )
+end
+//[cf]
+//[cf]
+//[cf]
+
+//[of]:class initialization
+//[of]:initialize definition dictionary
+def definition dictionary class: local dictionary class
+
+public func initialize definition dictionary
+	hash (definition dictionary class) = ^hash (definition head)
+	is equal (definition dictionary class) = ^match (definition head, definition head)
+end
+//[cf]
+//[cf]
+//[of]:initialize - release
+//[of]:initialize
+public func initialize (d: definition dictionary)
+	initialize (super (d), definition dictionary class)
+end
+//[cf]
+//[of]:release
+public func release (d: definition dictionary)
+	each value (d) ? v
+		release (v : definition head)
+		free memory (v)
+	end
+	release (super (d))
+end
+//[cf]
+//[cf]
+//[of]:adding - removing
+//[of]:add definition
+//[c]Add a new definition
+//[c]The definition becomes the first with the given name an signature
+//[c]
+public func add definition (d: definition dictionary, definition: definition)
+
+	def item = allocate memory (sizeof local definition item):definition item
+	initialize (item, definition)
+	def key := definition head (nil, name (definition), signature (definition))
+	def head = value(d, key)
+	if not nil (head)
+
+		def next = first (head)
+		first (head) = item
+		next (item) = next
+
+	else
+
+		head = allocate memory (sizeof local definition head):definition head
+		definition head (item, name (definition), signature (definition), head)
+		next (item) = nil
+		add (d, head)
+
+	end
+
+end
+//[cf]
+//[of]:remove definition
+public func remove definition (d: definition dictionary, definition: definition)
+
+	def key := definition head (nil, name (definition), signature (definition))
+	def head = value (d, key)
+	
+	// the definition is not in the dictionary
+	if is nil (head)
+		return
+	end
+	
+	def item = first (head)
+	if not nil (item) && value (item) == definition
+		first (head) = next (item)
+		delete (item)
+		return
+	end
+
+	def first = first (head)
+	while not nil (item)
+		def next = next (item)
+		if not nil (next) && value (next) == definition
+			next (item) = next (next)
+			delete (next)
+			return
+		end
+		item = next
+	end
+
+end
+//[cf]
+//[cf]
+//[of]:accessing
+//[of]:first definition
+//[c]Find the first definition matching the name and the signature size
+//[c]
+public func first definition (
+		d: definition dictionary,
+		name: string,
+		signature: signature)
+
+	def key := definition head (nil, name, signature)
+	def head = value (d, key)
+	if not nil (head)
+		return first (head)
+	else
+		return nil
+	end
+end
+//[cf]
+//[of]:find definition
+//[c]Find the exact definition
+//[c]
+public func find definition (
+		d: definition dictionary,
+		name: string,
+		signature: signature)
+
+	def item = first definition (d, name, signature)
+	while not nil (item)
+		if is equal (name (value (item)), name) &&
+			equals (signature (value (item)), signature) 
+			
+			return value (item)
+		
+		end
+		item = next (item)
+	end
+
+	return nil
+
+end
+//[cf]
+//[of]:each definition
+//[c]enumerate all definitions with same name and same number of arguments
+//[c]
+public equ each definition (d: definition dictionary, name: string, signature: signature)
+
+	def item = first definition (d, name, signature)
+	while not nil (item)
+		def definition = value (item)
+		yield (definition)
+		item = next (item)
+	end
+end
+//[cf]
+//[cf]
+//[of]:private
+//[of]:value
+equ value (d: definition dictionary, head: definition head) = 
+	value (super (d), head):definition head
+//[cf]
+//[of]:add
+equ add(d: definition dictionary, head: definition head) = 
+	add (super (d), head, head):definition head
+//[cf]
+//[cf]
+//[cf]
+//[of]:collection of arguments
+//[of]:instance creation
+//[of]:new collection of arguments
+public func new collection of arguments (bundle: memory bundle)
+	def a = allocate (bundle, sizeof local collection of arguments): collection of arguments
+	initialize (a)
+	return a
+end
+//[cf]
+//[cf]
+//[of]:initialize - release
+//[of]:collection of arguments
+public func collection of arguments (return c: collection of arguments)
+	initialize (super (c))
+end
+//[cf]
+//[cf]
+//[of]:accessing
+//[of]:each
+public equ each (c: collection of arguments)
+	each (super (c)) ? a
+		yield (a:argument)
+	end
+end
+//[cf]
+//[of]:first
+public equ first (c: collection of arguments) = 
+	first (super (c)):argument
+
+//[cf]
+//[of]:last
+public equ last (c: collection of arguments) = 
+	last (super (c)):argument
+
+//[cf]
+//[cf]
+//[cf]
+
+//[of]:extension
+//[of]:instance creation
+//[of]:new extension
+public func new extension (
+		bundle: memory bundle,
+		signature: signature,
+		returned type: type,
+		definition: definition,
+		arguments: collection of arguments)
+		
+	def f = allocate (bundle, sizeof local extension): extension
+	
+	initialize (
+		super (f), 
+		name (definition), 
+		signature, 
+		returned type, 
+		d extension, 
+		false, 
+		expose (definition), 
+		module (definition), 
+		source (definition))
+
+	definition (f) = definition
+	arguments (f) = first (arguments)
+	return f
+
+end
+//[cf]
+//[cf]
+//[cf]
+//[of]:function
+//[of]:instance creation
+//[of]:new function
+public func new function (
+		bundle: memory bundle,
+		signature: signature,
+		arguments: collection of arguments,
+		returned type: type,
+		expose: bool,
+		directives: set of directives,
+		module: object,
+		source: function node)
+		
+	def f = allocate (bundle, sizeof local function): function
+	
+	initialize (
+		super (f), 
+		name (source), 
+		signature, 
+		returned type, 
+		d function, 
+		false, 
+		expose, 
+		module, 
+		source)
+
+	bundle (f) = bundle
+	ref type (f) = nil
+	arguments (f) = first (arguments)
+	defined (f) = false
+	instructions (f) = nil
+
+	directives (f) = directives  
+	extern name (f) = empty string
+
+	// a function without body is already resolved
+	if is nil (body (source))
+		set resolved (f)
+	end
+	
+	return f
+
+end
+//[cf]
+//[cf]
+//[of]:accessing
+//[of]:reference type
+//[c]Returns the type of a reference on this function
+//[c]
+//[c]	The object is created at the first request to save memory
+//[c]	(most of function will never be asked their ref type).
+//[c]
+public func reference type (f: function)
+	if is nil (ref type (f))
+		ref type (f) = pointer (new function type (bundle (f), signature (f), type (f)))
+	end
+	return ref type (f)
+end
+//[cf]
+//[of]:define
+//[c]Defines the body of the function
+//[c]
+public func define (f: function, instructions: collection of expressions)
+	instructions (f) = first (instructions)
+	defined (f) = true
+end
+//[cf]
+//[cf]
+//[of]:testing
+//[of]:is defined
+public equ is defined (f: function) = defined (f)
+//[cf]
+//[cf]
+//[cf]
+//[of]:iterator
+//[of]:instance creation
+//[of]:new iterator
+public func new iterator (
+		bundle: memory bundle,
+		name: string, 
+		signature: signature,
+		arguments: collection of arguments,
+		expose: bool,
+		module: object,
+		source: iterator node)
+
+	def f = allocate (bundle, sizeof local iterator): iterator
+	
+	initialize (
+		super (f), 
+		name, 
+		signature, 
+		nil, 
+		d iterator, 
+		false, 
+		expose, 
+		module, 
+		source)
+	
+	instructions (f) = nil
+	arguments (f) = first (arguments)
+	yield signature (f) = nil
+	block (f) = nil
+	parameters (f) = nil
+	
+	return f
+
+end
+//[cf]
+//[cf]
+//[cf]
+//[of]:enumeration item
+//[of]:instance creation
+//[of]:new enumeration item
+public func new enumeration item (
+		bundle: memory bundle,
+		name: string,
+		type: type,
+		value: int,
+		expose: bool,
+		module: object,
+		source: node)
+	
+	def item = allocate (bundle, sizeof local enumeration item) : enumeration item
+
+	initialize (
+		super (item),
+		name, 
+		empty sig, 
+		type, 
+		d enumitem, 
+		false,
+		expose,
+		module,
+		source)
+	
+	value (item) = value
+
+	return item
+
+end
+//[cf]
+//[cf]
+//[cf]
+//[of]:equate
+//[of]:instance creation
+//[of]:new equate
+public func new equate (
+		bundle: memory bundle,
+		name: string, 
+		signature: signature, 
+		arguments: collection of arguments,
+		expose: bool,
+		module: object,
+		source: equate node)
+
+	def equate = allocate (bundle, sizeof local equate): equate
+
+	initialize(
+		super (equate),
+		name, 
+		signature, 
+		nil, 
+		d equate, 
+		false,
+		expose,
+		module,
+		source)
+	
+	value (equate) = nil
+	arguments (equate) = first (arguments)
+
+	return equate
+
+end
+//[cf]
+//[cf]
+//[cf]
+//[of]:argument
+//[of]:instance creation
+//[of]:new argument
+public func new argument (
+		bundle: memory bundle, 
+		name: string, 
+		type: type,
+		is return: bool,
+		module: object,
+		source: node)
+
+	def a = allocate (bundle, sizeof local argument): argument
+	initialize (super (a), name, empty sig, type, d argument, true, false, module, source)
+	is return (a) = is return
+	substitute (a) = nil
+	return a
+
+end
+//[cf]
+//[cf]
+//[of]:accessing
+//[of]:next
+public equ next (a: argument) = 
+	next sibling (a): argument
+
+//[cf]
+//[of]:set values of arguments
+//[c]Assign a value to arguments
+//[c]The method returns an array to previous value that must be passed
+//[c]to the restore function
+//[c]
+public func set values of arguments (arguments: argument, values: expression)
+
+	def e = values
+	def a = arguments
+	while not nil (e)
+		substitute (a) = e
+		a = next (a)
+		e = next (e)
+	end
+
+end
+//[cf]
+//[of]:each
+public equ each (first: argument)
+	def a = first
+	while not nil (a)
+		yield (a)
+		a = next (a)
+	end
+end
+//[cf]
+//[cf]
+//[of]:output
+//[of]:append
+public func append (stream: string buffer, a: argument)
+	append (stream, name (a))
+	append (stream, " : ")
+	append (stream, type (a))
+end
+//[cf]
+//[of]:<<
+public equ @shl (stream: string buffer, a: argument) = append (stream, a)
+//[cf]
+//[cf]
+//[cf]
+//[of]:variable
+//[of]:instance creation
+//[of]:new variable (src variable, expose)
+//[c]Creates a new variable based on a model
+//[c]
+//[c]	It is not an exact copy.
+//[c]
+public func new variable (
+		bundle: memory bundle,
+		old: variable,
+		expose: bool)
+
+	def v = allocate (bundle, sizeof local variable) : variable
+	
+	initialize (
+		super (v),
+		name (old),
+		empty sig,
+		type (old),
+		d variable,
+		lvalue (old),
+		expose,
+		module (old),
+		source (old))
+
+	directives (v) = directives (old)
+	initial value (v) = nil
+	proxy (v) = nil
+	reference (v) = nil
+	extern name (v) = empty string
+	defined (v) = false
+	storage type (v) = storage type (old)
+	redirect (v) = nil
+	function (v) = nil
+	
+	return v
+
+end
+//[cf]
+//[of]:new variable (name, expose, directives, module, source)
+public func new variable (
+		bundle: memory bundle,
+		name: string,
+		expose: bool,
+		directives: set of directives,
+		module: object,
+		source: node)
+
+	def v = allocate (bundle, sizeof local variable):variable
+	
+	initialize (
+		super(v),
+		name,
+		empty sig,
+		nil,
+		d variable,
+		false,
+		expose,
+		module,
+		source)
+
+	directives (v) = directives
+	initial value (v) = nil
+	proxy (v) = nil
+	reference (v) = nil
+	extern name (v) = empty string
+	defined (v) = false
+	storage type (v) = nil
+	redirect (v) = nil
+	function (v) = nil
+	
+	return v
+
+end
+//[cf]
+//[of]:new variable (name, type, directives, module, source)
+public func new variable (
+		bundle: memory bundle,
+		name: string,
+		type: type,
+		directives: set of directives,
+		module: object,
+		source: node)
+
+	def v = allocate (bundle, sizeof local variable):variable
+	
+	initialize (
+		super(v),
+		name,
+		empty sig,
+		effective type (type),
+		d variable,
+		is lvalue (type),
+		false,
+		module,
+		source)
+
+	directives (v) = directives
+	initial value (v) = nil
+	proxy (v) = nil
+	reference (v) = nil
+	extern name (v) = empty string
+	defined (v) = true
+	storage type (v) = type
+	redirect (v) = nil
+	function (v) = nil
+	
+	return v
+
+end
+//[cf]
+//[cf]
+//[of]:accessing
+//[of]:next
+public equ next (v: variable) = 
+	next sibling (v):variable
+//[cf]
+//[cf]
+//[cf]
+//[of]:attribute
+//[of]:instance creation
+//[of]:new attribute
+public func new attribute (
+		bundle: memory bundle,
+		name: string, 
+		type: type,
+		expose: bool,
+		structure: structure type,
+		module: object,
+		source: attribute node)
+
+	def a = allocate (bundle, sizeof local attribute):attribute
+
+	initialize (
+		a,
+		name, 
+		signature (structure),
+		effective type (type),
+		d attribute, 
+		is lvalue (type),
+		expose,
+		module,
+		source)
+
+	storage type (a) = type
+	structure (a) = structure
+
+	return a
+
+end
+//[cf]
+//[cf]
+//[of]:output
+//[of]:append
+//[c]Print on stream
+//[c]
+public func append (stream: string buffer, a: attribute)
+	stream << name (a) << \w << type (a)
+	return stream
+end
+//[cf]
+//[of]:<<
+//[c]Print on stream
+//[c]
+equ @shl (stream: string buffer, a: attribute) = 
+	append (stream, a)
+//[cf]
+//[cf]
+//[cf]
+//[of]:definition
+//[c]The abstract base class for definitions
+//[c]
+//[of]:initialize
+//[of]:initialize (name, signature, type, opcode, lvalue, expose, module, line)
+public func initialize (
+		d: definition,
+		name: string,
+		signature: signature,
+		type: type,
+		opcode: definition code,
+		lvalue: bool,
+		expose: bool,
+		module: object,
+		line: int)
+
+	opcode (d) = opcode
+	name (d) = name
+	signature (d) = signature
+	type (d) = type
+	resolve status (d) = rs unresolved
+	lvalue (d) = lvalue
+	expose (d) = expose
+	used (d) = false
+
+	module (d) = module
+	line (d) = line
+
+	source (d) = nil
+
+end
+//[cf]
+//[of]:initialize (name, signature, type, opcode, lvalue, expose, module, source)
+public func initialize (
+		d: definition,
+		name: string,
+		signature: signature,
+		type: type,
+		opcode: definition code,
+		lvalue: bool,
+		expose: bool,
+		module: object,
+		source: node)
+
+	opcode (d) = opcode
+	name (d) = name
+	signature (d) = signature
+	type (d) = type
+	lvalue (d) = lvalue
+	expose (d) = expose
+	used (d) = false
+
+	module (d) = module
+	line (d) = line (source)
+
+	source (d) = source
+
+end
+//[cf]
+//[of]:initialize (source)
+public func initialize (d: definition, s: definition)
+
+	opcode (d) = opcode (s)
+	name (d) = name (s)
+	signature (d) = signature (s)
+	type (d) = type (s)
+	lvalue (d) = lvalue (s)
+	expose (d) = expose (s)
+	used (d) = used (s)
+
+end
+//[cf]
+//[cf]
+//[of]:testing
+//[of]:is resolving
+public equ is resolving (d: definition) = 
+	resolve status (d) == rs resolving
+//[cf]
+//[of]:is resolved
+public equ is resolved (d: definition) = 
+	resolve status (d) == rs resolved
+//[cf]
+//[of]:set resolving
+public equ set resolving (d: definition) = 
+	resolve status (d) = rs resolving
+//[cf]
+//[of]:set resolved
+public equ set resolved (d: definition) = 
+	resolve status (d) = rs resolved
+//[cf]
+//[of]:match
+//[c]Compare the signature of two definitions.
+//[c]Returns true if the first signature is compatible with the second one.
+//[c]
+public func match (d1: definition, d2: definition)
+	return match (signature (d1) , signature (d2))
+end
+//[cf]
+//[cf]
+//[cf]
+//[c]
+//[c]types
+//[c]
+//[of]:signature
+//[c]Signature - A signature is just a vector of types
+//[c]
+//[of]:empty sig
+public def empty sig : local signature
+//[cf]
+
+//[of]:class initialization
+//[of]:initialize signature
+public func initialize signature
+	number of types (empty sig) = 0
+end
+//[cf]
+//[cf]
+//[of]:instance creation
+//[of]:new signature (size)
+public func new signature (bundle: memory bundle, s: int)
+
+	if s==0
+		return empty sig
+	end
+
+	def bytes = s * sizeof type + sizeof local signature
+	def signature = allocate(bundle, bytes):signature
+	number of types (signature) = s
+	return signature
+end
+//[cf]
+//[of]:new signature (t1)
+public func new signature (bundle: memory bundle, t1: type)
+	def signature = new signature (bundle, 1)
+	set type (signature, 0, t1)
+	return signature
+end
+//[cf]
+//[of]:new signature (t1, t2)
+public func new signature(bundle: memory bundle, t1: type, t2: type)
+	def signature = new signature (bundle, 2)
+	set type (signature, 0, t1)
+	set type (signature, 1, t2)
+	return signature
+end
+//[cf]
+//[cf]
+//[of]:accessing
+//[of]:set type
+public func set type (signature: signature, index: int, t: type)
+	def p = (signature:[]byte + sizeof local signature): [] type
+	p[index] = t
+end
+//[cf]
+//[of]:type
+public func type (signature: signature, index: int)
+	def p = (signature:[]byte + sizeof local signature): [] type
+	return p[index]
+end
+//[cf]
+//[of]:size
+public equ size (signature: signature) = 
+	number of types (signature)
+//[cf]
+//[of]:hash
+public func hash (s: signature)
+
+	def p = (s:[]byte + sizeof local signature): [] type
+	def i = size (s)
+	def sum = 54321
+	while i>0 
+		sum = (sum<<1) + hash (p[--i])
+	end
+	return sum
+
+end
+//[cf]
+//[of]:common
+//[c]Returns the best common signature, i.e. a signature that will
+//[c]match wich both arguments.
+//[c]
+public func common (s1: signature, s2: signature)
+
+	// Shortcut: avoid creation of a new signature if one signature
+	// matches with the other one
+	if match (s1, s2); return s2; end
+	if match (s2, s1); return s1; end
+		
+	// PASS 1 - Test compatibility
+	//
+	// Avoid creation of a signature object if not compatible
+	//
+	def n1 = size (s1)
+	def n2 = size (s2)
+	
+	if n1<>n2
+		return nil
+	end
+
+	def i = 0
+	while i < n1
+		if is nil (common (type (s1, i), type (s2, i)))
+			return nil
+		end
+		++i
+	end
+	
+	// PASS 2 - Create signature
+	//
+	if n1 == 0
+		return empty sig
+	end
+		
+	// use the bundle of the first type
+	def bundle = bundle (type(s1, 0))
+	
+	def s = new signature (bundle, n1)
+	
+	i = 0
+	while i < n1
+		set type (s, i, common (type (s1, i), type (s2, i)))
+		++i
+	end
+	
+	return s
+
+end
+//[cf]
+//[cf]
+//[of]:testing
+//[of]:equals
+public func equals (s1: signature, s2: signature)
+
+	def n = size (s1)
+	if n <> size (s2)
+		return false
+	end
+
+	def i = 0
+	while i < n
+		if ~ equals (type(s1, i),  type(s2, i))
+			return false
+		end
+		++i
+	end
+	
+	return true
+
+end
+//[cf]
+//[of]:match
+//[c]Compare the signature of two definitions.
+//[c]Returns true if the first signature is compatible with the second one.
+//[c]
+public func match (s1: signature, s2: signature)
+
+	def n1 = size (s1)
+	def n2 = size (s2)
+	
+	if n1 <> n2
+		return false
+	end
+
+	def i = 0
+	while i < n1
+		if ~ match (type(s1, i), type(s2, i))
+			return false
+		end
+		++i
+	end
+
+	return true
+
+end
+//[cf]
+//[cf]
+//[of]:enumerating
+//[of]:each
+public equ each (s: signature)
+	def n = size (s)
+	def i = 0
+	while i < n
+		yield (type (s, i))
+		++i
+	end
+end
+//[cf]
+//[of]:each index
+public equ each index (s: signature)
+	def n = size (s)
+	def i = 0
+	while i < n
+		yield (i)
+		++i
+	end
+end
+//[cf]
+//[cf]
+//[cf]
+//[of]:type dictionary
+//[of]:class initialization
+//[of]:initialize type dictionary
+public func initialize type dictionary
+	hash (type dictionary class) = ^hash (string)
+	is equal (type dictionary class) = ^is equal (string, string)
+end
+//[cf]
+//[cf]
+//[of]:initialize
+//[of]:initialize
+public func initialize (d: type dictionary)
+	initialize (super (d), type dictionary class)
+end
+//[cf]
+//[cf]
+//[of]:adding - removing
+//[of]:add
+public equ add (d: type dictionary, name: string, t: named type) = 
+	add (super (d), name, t)
+
+//[cf]
+//[cf]
+//[of]:accessing
+//[of]:value
+public equ value (d: type dictionary, name: string) = 
+	value (super (d), name) : named type
+
+//[cf]
+//[cf]
+//[of]:private
+//[of]:type dictionary class
+def type dictionary class: local dictionary class
+//[cf]
+//[cf]
+//[cf]
+
+//[of]:enumeration type
+public func new enumeration type (
+		bundle: memory bundle, 
+		expose: bool,
+		module: object,
+		source: enumeration node)
+
+	equ mem = sizeof local enumeration type
+	equ id = t enum
+	equ flags = TFL INTEGER | TFL LVALUE
+	equ size = sizeof int
+
+	def t = new type (bundle, mem, id, flags, size, size) : enumeration type
+
+	set expose (t, expose)	
+	name (t) = name (source)
+	source (t) = source
+	module (t) = module
+	line (t) = line (source)
+
+	defined (t) = false
+	
+	return t
+
+end
+//[c]
+public func new enumeration type (
+		bundle: memory bundle, 
+		name: string,
+		module: object,
+		line: int)
+
+	equ mem = sizeof local enumeration type
+	equ id = t enum
+	equ flags = TFL INTEGER | TFL LVALUE | TFL RESOLVED
+	equ size = sizeof int
+
+	def t = new type (bundle, mem, id, flags, size, size) : enumeration type
+
+	name (t) = name
+	source (t) = nil
+	module (t) = module
+	line (t) = line
+
+	defined (t) = false
+	
+	return t
+
+end
+//[cf]
+//[of]:structure type
+//[of]:instance creation
+//[of]:new structure type
+//[c]Create a new structure type
+//[c]
+public func new structure type (
+		bundle: memory bundle, 
+		expose: bool,
+		directives: set of directives,
+		module: object,
+		source: structure node)
+
+	// get the original name
+	def name = name (source)
+
+	// create the local name
+	def local name : string
+	if not empty (name)
+		equ five chars = 5
+		equ one space = 1
+		equ size of local = five chars + one space + size (name)
+		local name = new string (bundle, size of local)
+		local name << "local " << name << nul char
+	else
+		local name = empty string
+	end
+
+	equ mem = sizeof local structure type
+	equ id = (is union (source) -> t union, t struct)
+	equ flags = TFL STRUCTURE
+
+	def t = new type (bundle, mem, id, flags, -1, 1) : structure type
+	
+	set expose (t, expose)
+	name (t) = local name
+	source (t) = source
+	module (t) = module
+	line (t) = line (source)
+
+	short name (t) = name
+	defined (t) = false
+	extern name (t) = empty string
+	parent type (t) = nil
+	signature (t) = new signature (bundle, pointer (t))
+	directives (t) = directives
+	
+	return t
+
+end
+//[cf]
+//[cf]
+//[of]:enumerating
+//[of]:each
+//[c]Enumerates all attributes of the structure
+//[c]
+public equ each (t: structure type)
+	each (attributes (t)) ? a
+		yield (a: attribute)
+	end
+end
+//[cf]
+//[cf]
+//[of]:accessing
+//[of]:parent
+//[c]Should not be invoked until the structure is resolved
+//[c]
+public equ parent (t: structure type) =
+	parent type (t) : structure type
+//[cf]
+//[of]:define (parent, attributes)
+//[c]Define the structure: give the list of attributes
+//[c]
+public func define (t: structure type, parent: structure type, attributes: collection)
+
+	def attr = first (attributes): attribute
+	
+	defined (t) = true
+	parent (t) = parent
+	attributes (t) = attr
+	
+	// Compute size
+	def sum = 0:d
+	def align max = 1:d
+	if id (t) == t struct
+
+		// structure
+
+		if not nil (parent)
+			def align = align (parent)
+			if align > align max
+				align max = align
+			end
+			-- align
+			sum += align
+			sum &= ~align
+			sum += size (parent)
+		end
+
+		while not nil (attr)
+			def st = storage type (attr)
+			def align = align (st)
+			if align > align max
+				align max = align
+			end
+			-- align
+			sum += align
+			sum &= ~align
+			sum += size (st)
+			attr = next sibling (attr):attribute
+		end
+
+	else
+
+		// union
+		
+		if not nil (parent)
+			def align = align (parent)
+			if align > align max
+				align max = align
+			end
+			sum = max (sum, size (parent))
+		end
+	
+		while not nil (attr)
+			def st = storage type (attr)
+			def align = align (st)
+			if align > align max
+				align max = align
+			end
+			sum  = max (sum, size (st))
+			attr = next sibling (attr): attribute
+		end
+		
+	end
+	
+	default align (t) = align max
+	-- align max
+	sum += align max
+	sum &= ~align max
+	default size (t) = sum
+
+end
+//[cf]
+//[of]:define (parent)
+//[c]Define an imported structure: give the parent
+//[c]
+public func define (t: structure type, parent: structure type)
+	//defined (t) = false
+	parent (t) = parent
+	//attributes (t) = nil
+end
+//[cf]
+//[cf]
+//[of]:tesing
+//[of]:is defined
+public equ is defined (t: structure type) = 
+	defined (t)
+//[cf]
+//[cf]
+//[cf]
+//[of]:builtin type
+func new builtin type (
+		bundle: memory bundle, 
+		id: type id, 
+		flags: int, 
+		size: dword, 
+		name: string)
+
+	equ mem = sizeof local builtin type
+	def t = new type (bundle, mem, id, flags, size, size) : builtin type
+	
+	name (t) = name
+	
+	return t
+
+end
+//[cf]
+//[of]:redirect type
+public func new redirect type (
+		bundle: memory bundle, 
+		expose: bool,
+		name: string,
+		type: type,
+		module: object,
+		line: int)
+
+	equ mem = sizeof local redirect type
+	equ id = t redirect
+	equ flags = TFL RESOLVED
+
+	def t = new type (bundle, mem, id, flags, -1, 1) : redirect type
+	
+	set expose (t, expose)
+	name (t) = name
+	source (t) = nil
+	module (t) = module
+	line (t) = line
+
+	real type (t) = type
+	
+	return t
+
+end
+//[c]
+public func new redirect type (
+		bundle: memory bundle, 
+		expose: bool,
+		module: object,
+		source: redirect node)
+
+	equ mem = sizeof local redirect type
+	equ id = t redirect
+	equ flags = 0
+
+	def t = new type (bundle, mem, id, flags, -1, 1) : redirect type
+	
+	set expose (t, expose)
+	name (t) = name (source)
+	source (t) = source
+	module (t) = module
+	line (t) = line (source)
+
+	real type (t) = nil
+	
+	return t
+
+end
+//[cf]
+//[of]:pointer type
+public func new pointer type (bundle: memory bundle, target: type)
+
+	equ mem = sizeof local pointer type
+	equ id = t pointer
+	equ flags = TFL LVALUE
+	equ size = size of pointer
+
+	def t = new type (bundle, mem, id, flags, size, size): pointer type
+	
+	hash (t) = hash (target) + 1
+	target type (t) = target
+	
+	return t
+	
+end
+//[cf]
+//[of]:array type
+public func new array type (
+		bundle: memory bundle, 
+		cells: int, 
+		cell type: type)
+
+	equ mem = sizeof local array type
+	equ id = t array
+	equ flags = TFL ARRAY
+
+	def t = new type (bundle, mem, id, flags, -1, align (cell type)) : array type
+	
+	hash code (t) = hash (cell type) + 2
+	array size (t) = cells
+	array type (t) = cell type
+	
+	return t
+
+end
+//[cf]
+//[of]:function type
+public func new function type (
+		bundle: memory bundle, 
+		signature: signature, 
+		returned type: type)
+
+	equ mem = sizeof local function type
+	equ id = t func
+	equ flags = 0
+
+	def t = new type (bundle, mem, id, flags, -1, 1): function type
+	
+	hash code (t) = (hash (signature) << 1) + hash (returned type)
+	signature (t) = signature
+	returned type (t) = returned type
+	
+	return t
+
+end
+//[cf]
+//[of]:type
+//[c]type is the abstract root class for all kind of types.
+//[c]
+//[of]:instance creation
+//[of]:new type
+public func new type (
+		bundle: memory bundle, 
+		structure size: dword,
+		id: type id,
+		flags: int,
+		size: dword,
+		align: dword)
+
+	def t = allocate (bundle, structure size) : type
+	
+	bundle (t) = bundle
+	id (t) = id
+	flags (t) = flags
+	default size (t) = size
+	default align (t) = align
+	hash code (t) = t : int
+	ptr (t) = nil
+
+	return t
+
+end	
+//[cf]
+//[cf]
+//[of]:output
+//[of]:append
+public func append (stream: string buffer, t: type) : string buffer
+
+	switch id (t)
+
+	///////////////////////////////////////////////////////////////////////
+	// pointer
+	///////////////////////////////////////////////////////////////////////
+	case t pointer
+	
+		stream << "-> " << target type (t: pointer type)
+
+	///////////////////////////////////////////////////////////////////////
+	// structure
+	///////////////////////////////////////////////////////////////////////
+	case t struct
+	
+		stream << "struct " << short name (t: structure type)
+
+	///////////////////////////////////////////////////////////////////////
+	// union
+	///////////////////////////////////////////////////////////////////////
+	case t union
+	
+		stream << "union " << short name (t: structure type)
+
+	///////////////////////////////////////////////////////////////////////
+	// array
+	///////////////////////////////////////////////////////////////////////
+	case t array
+	
+		stream  << $[ 
+		stream << array size (t: array type)
+		stream << "] "
+		stream << array type (t: array type)
+
+	///////////////////////////////////////////////////////////////////////
+	// function
+	///////////////////////////////////////////////////////////////////////
+	case t func
+
+		stream << ${
+		def n = size (signature (t: function type))
+		def i = 0
+		while i<n
+			if i > 0
+				stream << $,
+			end
+			stream << type (signature (t: function type), i)
+			++i
+		end
+		stream << "} "
+		stream << returned type (t: function type)
+
+	///////////////////////////////////////////////////////////////////////
+	// others
+	///////////////////////////////////////////////////////////////////////
+	case t nil, t void, t char, t wchar, t bool,
+		t byte, t word, t dword, t qword,
+		t octet, t short, t int, t long,
+		t enum, t unknown,
+		t redirect
+
+		stream << name (t: named type)
+
+	end
+
+	return stream
+
+end
+//[cf]
+//[of]:<<
+public equ @shl (stream: string buffer, t: type) = 
+	append (stream, t)
+//[cf]
+//[cf]
+//[of]:testing
+//[of]:is structure or array
+public equ is structure or array (t: type) = 
+	(flags (t) &TFL STRUCORARR) <> 0
+//[cf]
+//[of]:is structure
+public equ is structure (t: type) = 
+	(flags (t) &TFL STRUCTURE) <> 0
+//[cf]
+//[of]:is integer
+public equ is integer (t: type) = 
+	(flags (t) &TFL INTEGER) <> 0
+//[cf]
+//[of]:is signed
+public equ is signed (t: type) = 
+	(flags (t) &TFL SIGNED) <> 0
+//[cf]
+//[of]:is size unknown
+public equ is size unknown (t: type) = 
+	size (t) == -1
+//[cf]
+//[of]:is lvalue
+public equ is lvalue (t: type) = 
+	(flags (t) &TFL LVALUE) <> 0
+//[cf]
+//[of]:expose
+public equ expose (t: type) = 
+	(flags (t) &TFL EXPOSE) <> 0
+//[cf]
+//[of]:is used
+public equ is used (t: type) = 
+	(flags (t) & TFL USED) <> 0
+//[cf]
+//[of]:is resolved
+public equ is resolved (t: type) = 
+	(flags (t) &TFL RESOLVED) <> 0
+//[cf]
+//[of]:is resolving
+//[c]Returns true if the type is being resolved
+//[c]
+//[c]	This flag applies only to named types, it prevent
+//[c]	infinite loop while resolving types.
+//[c]
+public equ is resolving (t: type) = 
+	(flags (t) &TFL RESOLVING) <> 0
+//[cf]
+
+//[of]:is unknown
+public equ is unknown (t: type) = 
+	id (t) == t unknown
+//[cf]
+//[of]:is nil type
+public equ is nil type (t: type) = 
+	id (t) == t nil
+//[cf]
+//[of]:is void
+public equ is void (t: type) = 
+	id (t) == t void
+//[cf]
+//[of]:is bool
+public equ is bool (t: type) = 
+	id (t) == t bool
+//[cf]
+//[of]:is pointer
+public equ is pointer (t: type) = 
+	id (t) == t pointer
+//[cf]
+//[of]:is struct
+public equ is struct (t: type) = 
+	id (t) == t struct
+//[cf]
+//[of]:is union
+public equ is union (t: type) = 
+	id (t) == t union
+//[cf]
+//[of]:is array
+public equ is array (t: type) = 
+	id (t) == t array
+//[cf]
+//[of]:is enum
+public equ is enum (t: type) = 
+	id (t) == t enum
+//[cf]
+//[of]:is func
+public equ is func (t: type) = 
+	id (t) == t func
+//[cf]
+//[of]:is char
+public equ is char (t: type) = 
+	id (t) == t char
+//[cf]
+//[of]:is wchar
+public equ is wchar (t: type) = 
+	id (t) == t wchar
+//[cf]
+//[of]:is redirect
+public equ is redirect (t: type) = 
+	id (t) == t redirect
+//[cf]
+//[cf]
+//[of]:accessing
+//[of]:code
+public equ code (t:type) = id (t)
+//[cf]
+//[of]:hash
+public equ hash (t: type) = hash code (t)
+//[cf]
+//[of]:size
+//[c]Returns the size of the type
+//[c]
+public func size (t: type) : dword
+
+	if id (t) == t array
+
+		def cell size = size (array type (t : array type))
+		if cell size == -1
+			return cell size
+		end
+			
+		def cells = array size (t: array type)
+
+		return cells * cell size
+
+	else
+
+		return default size (t)
+
+	end
+
+end
+//[cf]
+//[of]:align
+//[c]Returns the alignment constraint of the type
+//[c]
+public func align (t: type) : dword
+	return default align (t)
+end
+//[cf]
+//[of]:pointer
+//[c]Returns the pointer type to this type
+//[c]
+public func pointer (t: type)
+
+	def pointer = ptr (t)
+	
+	// already created
+	if not nil (pointer)
+		return pointer
+	end
+	
+	// create it
+	pointer = new pointer type (bundle (t), t)
+	
+	ptr (t) = pointer
+	
+	return pointer
+
+end
+//[cf]
+//[of]:effective type
+//[c]Returns the real type of an expression that access to such a type
+//[c]
+public func effective type (t: type)
+	if id (t) == t struct || id (t) == t union || id (t) ==t array
+		return pointer (t)
+	end
+	return t
+end
+//[cf]
+
+//[of]:match
+//[c]match() - Returns true if and only if 't1' is a kind of 't2'.
+//[c]
+public func match (t1: type, t2: type) : bool
+
+	// Always match with void
+	def idt2 = id (t2)
+	if idt2 == t void
+		return true
+	end
+
+	def idt1 = id (t1)
+	switch idt1
+
+	///////////////////////////////////////////////////////////////////////
+	// nil
+	///////////////////////////////////////////////////////////////////////
+	case t nil
+		return (idt2 == idt1) || (idt2 == t pointer)
+	
+	///////////////////////////////////////////////////////////////////////
+	// enum
+	///////////////////////////////////////////////////////////////////////
+	case t enum
+		return (t1 == t2) || (idt2 == t int) || (idt2 == t dword)
+	
+	///////////////////////////////////////////////////////////////////////
+	// pointer
+	///////////////////////////////////////////////////////////////////////
+	case t pointer
+		return (idt2 == idt1) &&
+			match(
+				target type (t1:pointer type), 
+				target type (t2:pointer type))
+
+	///////////////////////////////////////////////////////////////////////
+	// structure and union
+	///////////////////////////////////////////////////////////////////////
+	case t struct, t union
+
+		if idt2 <> idt1
+			return false
+		end
+			
+		def t = t1: structure type
+		while not nil (t)
+			if equals (t, t2)
+				return true
+			end
+			t = parent (t)
+		end
+		
+		return false
+
+	///////////////////////////////////////////////////////////////////////
+	// array
+	///////////////////////////////////////////////////////////////////////
+	case t array
+
+		if idt2 <> idt1
+			return false
+		end
+
+		def at1 = array type (t1: array type)
+		def at2 = array type (t2: array type)
+		
+		// if types are equal: no need to be defined
+		if equals (at1, at2) || id (at2) == t void
+			return true
+		end
+		
+		return match(at1, at2) &&
+			~ is size unknown (at1) && 
+			~ is size unknown (at2) && 
+			size (at1) == size (at2)
+
+	///////////////////////////////////////////////////////////////////////
+	// function
+	///////////////////////////////////////////////////////////////////////
+	case t func
+
+		return (idt2 == idt1) &&
+			match(
+				returned type (t1: function type),
+				returned type (t2: function type)) &&
+			match(
+				signature (t1: function type),
+				signature (t2: function type)) 
+	
+	///////////////////////////////////////////////////////////////////////
+	// others
+	///////////////////////////////////////////////////////////////////////
+	case t octet
+		return idt2 == idt1 || idt2 == t byte
+		
+	case t short
+		return idt2 == idt1 || idt2 == t word
+	
+	case t int
+		return idt2 == idt1 || idt2 == t dword
+		
+	case t long
+		return idt2 == idt1 || idt2 == t qword
+		
+	else
+		return idt1 == idt2
+		
+	end
+
+end
+//[cf]
+//[of]:equals
+//[c]equals - Returns true if t1 and t2 are the same type.
+//[c]
+public func equals (t1: type, t2: type) : bool
+
+	// optimisation: same object => same type
+	if t1==t2
+		return true
+	end
+	
+	// different id => different type
+	if id (t1) <> id (t2)
+		return false
+	end
+		
+	switch id (t1)
+
+	///////////////////////////////////////////////////////////////////////
+	// pointer
+	///////////////////////////////////////////////////////////////////////
+	case t pointer
+
+		return equals ( 
+			target type (t1: pointer type),
+			target type (t2: pointer type))
+	
+	///////////////////////////////////////////////////////////////////////
+	// structure
+	///////////////////////////////////////////////////////////////////////
+	case t struct, t union
+
+		// different object => different type 
+		// (cf. optim at the beginning of the function)
+		return false
+
+	
+	///////////////////////////////////////////////////////////////////////
+	// array
+	///////////////////////////////////////////////////////////////////////
+	case t array
+
+		// same type and same size
+		return equals(
+			array type (t1: array type),
+			array type (t2: array type)) &&
+			array size (t1: array type) == array size (t2: array type)
+	
+	///////////////////////////////////////////////////////////////////////
+	// function
+	///////////////////////////////////////////////////////////////////////
+	case t func
+
+		return (
+			equals(
+				returned type (t1: function type),
+				returned type (t2: function type)) &&
+			equals(
+				signature (t1: function type),
+				signature (t2: function type)) )
+	
+	///////////////////////////////////////////////////////////////////////
+	// others
+	///////////////////////////////////////////////////////////////////////
+	else
+		return false
+	end
+	
+end
+//[cf]
+//[of]:common
+//[c]Returns the common ancestor or nil
+//[c]
+public func common (t1: type, t2: type) : type
+
+	def idt1 = id (t1)
+	def idt2 = id (t2)
+	
+	// only void is common to void
+	if idt1 == t void
+		if idt2 == t void 
+			return t2
+		else
+			return nil
+		end
+	end
+	
+	if idt2 == t void
+		if idt1 == t void
+			return t1
+		else
+			return nil
+		end
+	end
+
+	if match (t1, t2); return t2; end
+	if match (t2, t1); return t1; end
+		
+	switch idt1 
+	
+	///////////////////////////////////////////////////////////////////////
+	// pointer
+	///////////////////////////////////////////////////////////////////////
+	case t pointer
+
+		if idt2 == t nil 
+			return t1
+		end
+
+		if idt2 <> idt1
+			return nil
+		end
+		
+		def t = common (
+			target type (t1: pointer type),
+			target type (t2: pointer type))
+		
+		if not nil (t)
+			t = pointer(t)
+		end
+		
+		return t
+
+	///////////////////////////////////////////////////////////////////////
+	// structure and union
+	///////////////////////////////////////////////////////////////////////
+	case t struct, t union
+
+		if idt2 <> idt1
+			return nil
+		end
+			
+		def t = t2: structure type
+		while not nil (t)
+			if match (t1, t)
+				return t
+			end
+			t = parent (t)
+		end
+		
+		return nil
+	
+	///////////////////////////////////////////////////////////////////////
+	// array
+	///////////////////////////////////////////////////////////////////////
+	case t array
+
+		if idt2 <> idt1
+			return nil
+		end
+
+		def at1 = array type (t1: array type)
+		def at2 = array type (t2: array type)
+		
+		// if types are equal: no need to be defined
+		if equals (at1, at2) || id (at2) == t void
+			return t1
+		end
+		
+		def t = common (at1, at2)
+		
+		if not nil (t) &&
+			~ is size unknown (at1) && 
+			~ is size unknown (at2) && 
+			size (at1) == size (at2) &&
+			size (t) == size (at2)
+		
+			return new array type (bundle (t1), 0, t)
+		end
+		
+		return nil
+
+	///////////////////////////////////////////////////////////////////////
+	// function
+	///////////////////////////////////////////////////////////////////////
+	case t func
+
+		if idt2 <> idt1
+			return nil
+		end
+
+		def returned type = 
+			common (
+				returned type (t1: function type),
+				returned type (t2: function type))
+
+		if is nil (returned type)
+			return nil
+		end
+	
+		def signature = 
+			common (
+				signature (t1: function type),
+				signature (t2: function type))
+
+		if is nil (signature)
+			return nil
+		end
+		
+		return new function type (bundle (t1), signature, returned type)
+	
+	///////////////////////////////////////////////////////////////////////
+	// others
+	///////////////////////////////////////////////////////////////////////
+	case t nil, t enum, t octet, t short, t int, t long
+		
+		if match(t1, t2)
+			return t2
+		else
+			return nil
+		end
+	
+	case t byte, t word, t dword, t qword
+		
+		if match(t2, t1)
+			return t1
+		else
+			return nil
+		end
+
+	end
+	
+	return nil
+
+end
+//[cf]
+
+//[of]:set resolved
+public func set resolved (t: type)
+	// also clear the resolving flag
+	flags (t) &= ~ TFL RESOLVING
+	flags (t) |= TFL RESOLVED
+end
+//[cf]
+//[of]:set resolving
+public func set resolving (t: type)
+	flags (t) |= TFL RESOLVING
+end
+//[cf]
+//[of]:set used
+public equ set used (t: type) = 
+	flags (t) |= TFL USED
+//[cf]
+//[cf]
+//[of]:private
+//[of]:set expose
+func set expose (t: type, expose: bool)
+	if  expose
+		flags (t) |= TFL EXPOSE
+	else
+		flags (t) &= ~ TFL EXPOSE
+	end
+end
+//[cf]
+//[cf]
+//[cf]
+//[c]
+//[c]directives
+//[c]
+//[of]:set of directives
+//[c]Set of directives
+//[c]
+public func new set of directives (bundle: memory bundle, parent: set of directives)
+	def s = allocate (bundle, sizeof local set of directives): set of directives
+	bundle (s) = bundle
+	parent (s) = parent
+	initialize (directives (s))
+	return s
+end
+//[c]
+public func add (s: set of directives, name: string, value: string)
+	def d = new directive (bundle (s), name , value)
+	append (directives (s), d)
+end
+//[c]
+public func value (s: set of directives, name: string)
+
+	def c = s
+	while not nil (c)
+		each (directives (c)) ? e
+			equ d = e : directive
+			if is equal (name (d), name)
+				return value (d)
+			end
+		end
+		c = parent (c)
+	end
+	
+	return nil
+
+end
+//[cf]
+//[of]:directive
+//[c]Directive - associate a name to a value
+//[c]
+func new directive (bundle: memory bundle, name: string, value: string)
+	def d = allocate (bundle, sizeof local directive): directive
+	name (d) = name
+	value (d) = value
+	return d
+end
+//[cf]

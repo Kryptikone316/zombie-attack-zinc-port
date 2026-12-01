@@ -1,0 +1,391 @@
+///////////////////////////////////////////////////////////////////////////////
+// dictionary - the hashtable class
+///////////////////////////////////////////////////////////////////////////////
+
+import "base/types"
+import "base/numbers"
+import "base/memory"
+import "base/memory-allocator"
+
+public typedef key = -> void
+public typedef value = -> void
+
+///////////////////////////////////////////////////////////////////////////////
+// Association
+///////////////////////////////////////////////////////////////////////////////
+
+struct association
+	key: key
+	value: value
+end
+
+equ is empty (a: association) = is nil (key (a))
+equ not empty (a: association) = not nil (key (a))
+equ clear (a: association) = key (a) = nil
+
+equ each (a: [] local association, s: size)
+	def i = 0:d
+	while i < s
+		yield (a[i])
+		++i
+	end
+end
+
+func copy (src: association, dst: association)
+	key (dst) = key (src)
+	value (dst) = value (src)
+end
+
+equ new array of associations (s: size) =  
+	allocate memory (s * sizeof local association):[] local association
+
+///////////////////////////////////////////////////////////////////////////////
+// Dictionary clas
+///////////////////////////////////////////////////////////////////////////////
+
+public struct dictionary class
+
+	hash: {key} int
+	is equal: {key, key} bool
+
+end
+	
+///////////////////////////////////////////////////////////////////////////////
+// Dictionary
+//
+//   Abstract class for dictionaries. The class must be inherited
+//   to use it. Implement the following methods:
+//     hash()   returns the hash code of a key
+//     match()  compare two keys
+//
+//   Instance variables:
+//     associations    buffer to all associations
+//     size            total number of slots
+//     tally           number of used slots
+//     collisions      maximum of collisions occured
+//
+//     collisions is an upper bound: after removing an association the
+//     value may be wrong
+//
+///////////////////////////////////////////////////////////////////////////////
+
+public struct dictionary
+
+	private class: dictionary class
+	private associations: [] local association
+	private tally: size
+	private allocated: size
+	private collisions: int
+
+end
+
+equ default allocated = 10
+
+///////////////////////////////////////////////////////////////////////////////
+// Accessing
+///////////////////////////////////////////////////////////////////////////////
+
+public equ size (d: dictionary) = tally (d)
+
+public equ is empty (d: dictionary) = tally (d) == 0:d
+public equ not empty (d: dictionary) = tally (d) <> 0:d
+
+public equ key (d: dictionary, i: dword) = key (associations(d) [i])
+public equ value (d: dictionary, i: dword) = value (associations(d) [i])
+public equ is empty (d: dictionary, i: dword) = is nil (key (associations(d) [i]))
+public equ not empty (d: dictionary, i: dword) = not nil (key (associations(d) [i]))
+
+equ set key (d: dictionary, i: dword, k: key) = key (associations(d) [i]) = k
+equ set value (d: dictionary, i: dword, v: value) = value (associations(d) [i]) = v
+equ clear (d: dictionary, i: dword) = set key (d, i, nil)
+
+equ hash (d: dictionary, k: key) = hash (class(d)) {k}
+equ is equal (d: dictionary, k1: key, k2: key) = is equal (class(d)) {k1, k2}
+
+equ slot (d: dictionary, k:key) = hash(d, k):dword % allocated (d)
+
+equ circular inc (x: dword, s: size)
+	++x
+	if x==s
+		x = 0
+	end
+end
+
+//-----------------------------------------------------------------------------
+// Enumerates keys and values
+//-----------------------------------------------------------------------------
+public equ each key and value (d: dictionary)
+
+	def i = 0:d
+	def size = allocated (d)
+	while i < size
+		if not empty (d, i)
+			def a = associations(d)[i]
+			yield (key (a), value (a))
+		end
+		++i
+	end
+
+end
+
+//-----------------------------------------------------------------------------
+// Enumerates keys
+//-----------------------------------------------------------------------------
+public equ each key (d: dictionary)
+
+	def i = 0:d
+	def size = allocated (d)
+	while i<size
+		if not empty(d, i)
+			def v = key (associations(d)[i])
+			yield (v)
+		end
+		++i
+	end
+
+end
+
+//-----------------------------------------------------------------------------
+// Enumerates values
+//-----------------------------------------------------------------------------
+public equ each value (d: dictionary)
+
+	def i = 0:d
+	def size = allocated (d)
+	while i < size
+		if not empty (d, i)
+			def v = value (associations (d)[i])
+			yield (v)
+		end
+		++i
+	end
+
+end
+
+//-----------------------------------------------------------------------------
+// Resize the list of associations
+//-----------------------------------------------------------------------------
+func resize (d: dictionary, s: size)
+
+	def c = 0
+	def a = new array of associations(s)
+	
+	each (a, s) ? e
+		key(e) = nil
+	end
+
+	each key and value (d) ? key, value
+	
+		def count = 1
+		def location = hash(d, key):dword % s
+		while not nil (a[location].key)
+			circular inc (location, s)
+			++ count
+		end
+		
+		a[location].key = key
+		a[location].value = value
+		c = max(count, c)
+	
+	end
+	
+	free memory (associations (d))
+	collisions (d) = c
+	associations (d) = a
+	allocated (d) = s
+
+end
+
+//-----------------------------------------------------------------------------
+// increase the counter of items
+//   grow the array if more than 75% of slots are used
+//-----------------------------------------------------------------------------
+func increase tally (d: dictionary)
+
+	++tally (d)
+	if 4*tally (d) > 3*allocated (d)
+		resize (d, allocated (d)*3/2)
+	end
+
+end
+
+//-----------------------------------------------------------------------------
+// decrease the counter of items
+//   reduce the array if less than 30% of slots are used
+//-----------------------------------------------------------------------------
+func decrease tally (d: dictionary)
+
+	++tally (d)
+	if 3 * tally (d) < allocated (d)
+		resize (d, max (default allocated, 2 * allocated (d)/3))
+	end
+
+end
+
+//-----------------------------------------------------------------------------
+// Fix collisions after freeing a slot
+//-----------------------------------------------------------------------------
+func fill up (d: dictionary, c: dword)
+
+	def current = c
+	while not empty (d, current)
+	
+		def best = slot (d, key (d, current))
+		def count = 0
+		
+		if current <> best
+			while not empty (d, best)
+				circular inc (best, allocated (d))
+				++count
+			end
+		end
+		
+		if current <> best
+			copy (associations(d)[current], associations(d) [best])
+			clear (d, current)
+			collisions (d) = max (collisions (d), count)
+		end
+		
+		circular inc (current, allocated (d))
+		
+	end
+
+end
+
+//-----------------------------------------------------------------------------
+// Find value
+//  return the value for the given key
+//  there must be at least one free slot
+//-----------------------------------------------------------------------------
+public func value (d: dictionary, k: key)
+
+	def location = slot (d, k)
+	def count = collisions (d)
+	
+	while count>0 && not empty (d, location)
+	
+		def a = associations(d)[location]
+		
+		if is equal (d, key (a), k)
+			return value (a)
+		end
+		
+		circular inc (location, allocated (d))
+		--count
+	end
+	
+	return nil
+
+end
+
+public equ @at (d: dictionary, k: key) = value(d, k)
+
+//-----------------------------------------------------------------------------
+// Put value
+//  there must be at least one free slot
+//  if there were already a value at this slot, we return the old value.
+//  In such a case, the returned value, and the passed key are no more
+//  referenced by the dictionary, it is the responsibility of the sub-class
+//  to free them.
+//-----------------------------------------------------------------------------
+public func add(d: dictionary, k: key, v: value)
+
+	def location = slot (d, k)
+	def count = 1
+	
+	repeat
+		def a = associations(d)[location]
+		
+		if not empty (a)
+		
+			if is equal (d, k, key (a))
+			
+				def old = value (a)
+				value (a) = v
+				return old
+				
+			else
+			
+				circular inc (location, allocated (d))
+				++count
+			end
+		
+		else
+		
+			key (a) = k
+			value (a) = v
+			if count > collisions (d)
+				collisions (d) = count
+			end
+			increase tally (d)
+			return nil
+		end
+	end
+	
+	// make compiler happy
+	return nil
+
+end
+				
+
+//-----------------------------------------------------------------------------
+// Remove an item
+//   return the item for the given key
+//   nil if not found
+//-----------------------------------------------------------------------------
+public func remove (d: dictionary, k: key)
+
+	def location = slot (d, k)
+	def count = collisions (d)
+
+	while count>0 && not empty (d, location)
+		
+		def a = associations(d)[location]
+		if is equal (d, k, key (a))
+			clear (a)
+			circular inc (location, allocated (d))
+			fill up (d, location) // useless if we are going to resize
+			decrease tally (d)
+			return
+		end
+		
+		circular inc (location, allocated (d))
+		--count
+	
+	end
+	
+end
+
+///////////////////////////////////////////////////////////////////////////////
+// Initialize - release
+///////////////////////////////////////////////////////////////////////////////
+
+//-----------------------------------------------------------------------------
+// Initialize a new hastable
+//-----------------------------------------------------------------------------
+public equ dictionary (class: dictionary class, d: dictionary) = 
+	initialize (d, class)
+
+public func initialize (d: dictionary, class: dictionary class)
+
+	class (d) = class
+	collisions (d) = 0
+	tally (d) = 0:d
+	allocated (d) = default allocated
+	associations (d) = new array of associations(default allocated)
+	
+	each (associations (d), default allocated) ? a
+		key (a) = nil
+	end
+
+end
+
+//-----------------------------------------------------------------------------
+// Delete an hashtable
+//-----------------------------------------------------------------------------
+public func release (d: dictionary)
+
+	// it is the responsibility of the sub-class to free the keys and values
+	free memory (associations(d))
+
+end

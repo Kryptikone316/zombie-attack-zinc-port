@@ -106,11 +106,18 @@ sheet from the living sprites, and draw the pickup and status icons.
 
 ## Third-party code
 
-- **Zinc 1.0**, the compiler for the language the game is written in, is by
-  Marc Kerbiquet and licensed under the GNU GPL, version 2 or later. It is used
-  to build the game and is not included in this repository. The game imports one
-  Zinc library file, `base/types`, for type and constant declarations; no Zinc
-  library functions are compiled into the game.
+- **Zinc 1.3**, the compiler for the language the game is written in, is by
+  Marc Kerbiquet: <https://tibleiz.net/zinc/>. Its source is in
+  [`third_party/zinc-1.3/`](third_party/zinc-1.3/), unchanged from the
+  `zinc-1.3-src.zip` archive; its own README still says "Zinc 1.0". That README
+  says Zinc is licensed under the GNU General Public License, and its `COPYING`
+  is version 2. The compiler sources in `src/` carry notices allowing version 2
+  or any later version; the library and bootstrap files carry no notice. It is
+  used to build the game and is not part of the device package. The game imports
+  one Zinc library file, `base/types`, for type and constant declarations; no
+  Zinc library functions are compiled into the game. The H.OS MIPS profile in
+  `zinc/platform/` is not part of Zinc's archive; it was added for H.OS work and
+  is covered by this port's licence.
 - **SF3500 glue** in [`zinc/src/sf3500/`](zinc/src/sf3500/): `hwdisp.c`,
   `hwdisp.h`, `joykey.c`, `joykey.h` and `tfenv.h` are display and gamepad glue
   derived from TreeFrogUI's pico286 SF3000 patch. `hwaudio.c` and `hwaudio.h`

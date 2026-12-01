@@ -1,0 +1,204 @@
+//[c]Zinc - Compiler for the zinc programming language
+//[c]Copyright (C) 2005-08 Marc Kerbiquet
+//[c]
+//[c]This program is free software; you can redistribute it and/or modify
+//[c]it under the terms of the GNU General Public License as published by
+//[c]the Free Software Foundation; either version 2 of the License, or
+//[c](at your option) any later version.
+//[c]
+//[c]This program is distributed in the hope that it will be useful,
+//[c]but WITHOUT ANY WARRANTY; without even the implied warranty of
+//[c]MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//[c]GNU General Public License for more details.
+//[c]
+//[c]You should have received a copy of the GNU General Public License
+//[c]along with this program; if not, write to the Free Software
+//[c]Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+//[c]
+//[c]
+import "base/types"
+import "base/memory-allocator"
+import "text/string"
+import "text/string-buffer"
+import "file/file"
+import "bundle/memory-bundle"
+import "bundle/list-bundle"
+import "bundle/string-bundle"
+import "libc/io"
+import "collection/dictionary"
+
+import "input/include-path"
+import "lexer/lexer"
+import "parser/module"
+import "parser/operators"
+import "parser/compiler"
+
+import "code-generator/c-dump"
+
+//[of]:globals
+//[c]
+def debug = false
+//[cf]
+
+//[of]:main
+//[c]
+public [name="c"] func main (argc: int, argv: [] string)
+
+	initialize allocator
+
+	def result = start (argc, argv)
+	
+	if debug
+		// copy stats before creating string buffer
+		def total = total allocated
+		def max = max allocated
+		def left = current allocated
+		
+		def stats = string buffer
+		stats << "================================\n"
+		stats << "Total allocated......: " << total << \n
+		stats << "Max allocated........: " << max << \n
+		stats << "Left.................: " << left << \n
+		puts (as string (stats))
+		release (stats)
+	end
+
+	release allocator
+	
+	return result
+end
+//[cf]
+//[of]:start
+func start (argc: int, argv: [] string)
+
+	def bundle = bundle (65536)
+	
+	initialize lexer
+	initialize operators
+	initialize type (bundle)
+	initialize definition
+	initialize c dump
+
+	// Parse the command line
+	//	
+	def include path = list (bundle)
+	def defines : local dictionary
+	initialize (defines, const dictionary class (^hash (string), ^is equal (string, string)))
+	def filename	= empty string
+	def out filename	= "a.c"
+	def version	= false
+	def unicode	= false
+	def invalid define	= false
+	def i = 1
+	while i < argc
+
+		def arg = argv[i]
+	
+		if is equal (arg, "-debug")
+		
+			debug = true
+
+		elsif is equal (arg, "-v")
+		
+			version = true
+
+		elsif is equal (arg, "-u")
+		
+			unicode = true
+
+		elsif is equal (arg, "-o") && i < argc-1
+
+			out filename = new string (bundle, argv[++i])
+			to OS name (out filename)
+
+		elsif is equal (arg, "-I") && i < argc-1
+
+			append (include path, new string (bundle, argv[++i]))
+
+		elsif is equal (arg, "-D") && i < argc-1
+		
+			arg = argv[++i]
+			def equal = first occurrence (arg, $=)
+			if is nil (equal)
+				invalid define = true
+			else
+				def name = new string (bundle, arg, equal - arg)
+				def value = new string (bundle, equal + 1)
+				add (defines, name, value)
+			end
+		else
+		
+			filename = new string (bundle, arg)
+			
+		end
+		
+		++i
+	end
+	
+	def module = nil: module
+
+	if invalid define
+		puts ("Invalid define (-D): missing '=' sign")
+	elsif version
+		puts ("Zc 1.3")
+	elsif is empty (filename)
+		puts ("filename missing\n")
+		print usage
+	else
+	
+		// normalize / and \ to be compliant with current operating system
+		to OS name (filename)
+	
+		def session: local compiler session
+		module = start (session, bundle, filename, include path, defines, unicode)
+		if not nil (module)
+	
+			def dump: local c dump
+			initialize (dump, bundle)
+			
+			def stream = string buffer
+			
+			flush module (dump, stream, module)
+			
+			def err = 
+				write content (
+					out filename, 
+					base (stream), 
+					size (stream))
+			
+			if err <> file ok
+				fputs_stderr ("Error while writing output file\n")
+			end
+			
+			release (stream)
+			release (dump)
+		end
+	end
+
+	if debug	
+		def stats = string buffer
+		stats << "================================\n"
+		stats << "Allocated in bundle...: " << size (bundle) << \n
+		puts (as string (stats))
+		release (stats)
+	end
+	
+	release (defines)
+	release (bundle)
+
+	if not nil (module)
+		return 0
+	else
+		return 1
+	end
+
+end
+//[cf]
+//[of]:print usage
+//[c]
+func print usage
+
+	puts ("Usage:\n  zc [-I include-dir]* [-debug] [-o output-file] <filename>\nor\n  zc -v\n")
+
+end
+//[cf]

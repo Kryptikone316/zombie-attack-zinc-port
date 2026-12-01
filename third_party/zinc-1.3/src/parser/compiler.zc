@@ -1,0 +1,5160 @@
+//[c]syntax analyser
+//[c]
+//[c]Zinc - Compiler for the zinc programming language
+//[c]Copyright (C) 2005-08 Marc Kerbiquet
+//[c]
+//[c]This program is free software; you can redistribute it and/or modify
+//[c]it under the terms of the GNU General Public License as published by
+//[c]the Free Software Foundation; either version 2 of the License, or
+//[c](at your option) any later version.
+//[c]
+//[c]This program is distributed in the hope that it will be useful,
+//[c]but WITHOUT ANY WARRANTY; without even the implied warranty of
+//[c]MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//[c]GNU General Public License for more details.
+//[c]
+//[c]You should have received a copy of the GNU General Public License
+//[c]along with this program; if not, write to the Free Software
+//[c]Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+//[c]
+import "base/types"
+import "base/memory-allocator"
+import "text/string"
+import "text/string-buffer"
+import "collection/vector"
+import "collection/dictionary"
+import "collection/collection"
+import "file/file-buffer"
+import "file/file"
+import "bundle/memory-bundle"
+import "bundle/list-bundle"
+import "bundle/string-bundle"
+import "libc/io"
+
+import "input/include-path"
+
+import "parser/module"
+import "parser/operators"
+import "parser/parser"
+
+//[of]:structures
+//[of]:program element
+struct program element : local element
+	node: node
+	value: object
+	expose: bool
+	directives: set of directives
+end
+//[cf]
+//[of]:collection of program elements
+struct collection of program elements
+	collection : local collection
+	bundle: memory bundle
+end
+//[cf]
+//[of]:scope
+struct scope
+	// next scope on the stack
+	next: scope
+	
+	// list of all typedefs in this scope
+	types: local type dictionary
+	
+	// list of all definitions in this scope
+	definitions: local definition dictionary
+end
+//[cf]
+
+//[of]:compiler
+//[c]Compiler class
+//[c]
+//[c]Compiler must not be instanciated
+//[c]in a memory bundle since it will be destroyed before the object
+//[c]it produce.
+//[c]
+public struct compiler
+
+	// bundle to store the objects of the parse tree
+	bundle: memory bundle
+	
+	// the global compilation session
+	session: compiler session
+	
+	// the include path
+	path: include directory
+	
+	// the object being created
+	module: module
+
+	// imports
+	// This information avoids to load a module twice.
+	imports: local vector
+
+	// the global namespace
+	global scope: local scope
+
+	// number of errors in this module
+	number of errors: int
+//[c]
+//[c]	=== The Current Context ===
+//[c]
+//[c]	current scope
+//[c]		All local variables are added in the current scope.
+//[c]		Usually, it is not possible	to add definition in an equate.
+//[c]
+//[c]	current exposition
+//[c]		Defines if created items are public or private
+//[c]
+//[c]	current directives
+//[c]		Defines pair of values to be associated to created items.
+//[c]		Some object remember the directives they are defined with.
+//[c]		Directives are just passed to the code generator.
+//[c]
+//[c]	current function
+//[c]		'return' needs to know which is the current function to check or
+//[c]		update the returned type.
+//[c]
+//[c]	current found type
+//[c]		The common ancestor type of all return found
+//[c]
+//[c]	current iterator
+//[c]		'yield' needs to know which is the current iterator.
+//[c]	
+//[c]	current loop level
+//[c]		Number of parent loops.
+//[c]		Used to check if a 'break' is valid or not.
+//[c]
+//[c]	current inside equate
+//[c]		Expressions being parsed are in an equate
+//[c]		definition. They will be expanded later.
+//[c]		Some test won't be performed.
+//[c]
+	current scope: scope
+	current exposition: bool
+	current directives: set of directives
+	current function: function
+	current found type: type
+	current iterator: iterator
+	current loop level: int
+	current block: collection of expressions
+	current inside equate: bool
+
+end
+//[cf]
+//[of]:compiler session
+public struct compiler session
+
+	bundle	: memory bundle	// bundle to store objects
+	modules	: local list	// loaded modules
+	unicode	: bool	// unicode
+	defines	: dictionary	// string constants (-D xx=yy)
+
+end
+//[cf]
+//[cf]
+//[of]:constants
+equ max errors = 100
+//[c]
+//[c]Message levels
+//[c]
+equ level message = 0
+equ level warning = 1
+equ level error = 2
+//[c]
+//[c]Messages
+//[c]
+//[c]	#s string
+//[c]	#t type
+//[c]	#u list of expression (display types only)
+//[c]
+def error cannot open file = 
+	"can't open input file: #s"
+	
+def error invalid condition = 
+	"the condition is not a boolean expression"
+	
+def error must be lvalue = 
+	"operand must be a l-value"
+
+def error type undefined = 
+	"'#t' can not be used since it is not defined"
+
+def error ambigous = 
+	"several definitions found for: #s#u"
+
+def error def not found = 
+	"no definition found for: #s#u"
+
+def error not a variable = 
+	"'#s' already exists but not a variable"
+
+def error already defined = 
+	"'#s' already defined:"
+
+def error first definition = 
+	"first definition"
+
+def error different type = 
+	"'#s' already defined with different type"
+
+def error declared global = 
+	"'#s' has been declared as global"
+
+def error not a function = 
+	"'#s' already exists but not a function"
+
+def error must be a function = 
+	"'#s' must be a function"
+
+def error function missing =
+	"the right part of ':=' must be a function with returned argument"
+
+def error return type = 
+	"'#s' already defined with different return type"
+
+def error function defined = 
+	"'#s' has already a body"
+
+def error missing return = 
+	"'#s' does not always return a value"
+
+def error must be void = 
+	"'#s' must be of void type since it returns an argument"
+
+def error func exist no arg = 
+	"'#s' already exists without the first argument"
+
+def error function not found = 
+	"'#s' unknown"
+
+def error no return arg in references = 
+	"return argument not allowed in function references"
+
+def error no return arg in iterator = 
+	"return argument not allowed in iterator"
+
+def error too many returns =
+	"too many returns"
+
+def error no function = 
+	"'#s' is not a function"
+
+def error undefined type = 
+	"undefined type: '#s'"
+
+def error undefined struct = 
+	"undefined structure: #s"
+
+def error type defined = 
+	"'#t' already defined"
+
+def error parent undefined = 
+	"can't define '#t' if parent structure is undefined"
+
+def error must return value = 
+	"the function must return a value"
+
+def error bad return = 
+	"return statement is valid only in functions"
+
+def error return value = 
+	"procedures don't return value"
+
+def error bad return type = 
+	"bad return type: a '#t' is not a '#t'"
+
+def error incompatible ret = 
+	"incompatible return types"
+
+def error incompatible types = 
+	"incompatible types: a '#t' is not a '#t'"
+
+def error invalid break = 
+	"invalid break"
+
+def error invalid continue = 
+	"invalid continue"
+
+def error cant assign = 
+	"can't assign a '#t' to a '#t'"
+
+def error 1st not function = 
+	"function call: The first argument must be a function reference"
+
+def error bad arg number = 
+	"function call: The argument number does not match with the function reference"
+
+def error bad arg type = 
+	"function call: Bad argument type, a '#t' is not a '#t'"
+
+def error super no struct = 
+	"super: '#t' is not a struct"
+
+def error super no parent = 
+	"super: '#t' has no parent"
+
+def error not integer = 
+	"the expression does not evaluate to an integer"
+
+def error not char = 
+	"the expression does not evaluate to a char"
+
+def error not wchar = 
+	"the expression does not evaluate to a wchar"
+
+def error not constant = 
+	"the expression must be a constant"
+
+def error divide by zero = 
+	"divide by zero"
+
+def error already exists = 
+	"'#s' already exists"
+
+def error too few args = 
+	"too few arguments for \"#s\""
+
+def error too many args = 
+	"too many arguments for \"#s\""
+
+def error unknown operator = 
+	"unknown operator \"#s\""
+
+def error id or string = 
+	"the name must be an identifier or an operator"
+
+def error cant diff = 
+	"cannot substract '#t' to '#t'"
+
+def error invalid yield = 
+	"yield: must be in iterator"
+
+def error yield signature = 
+	"yield: different signatures"
+
+def error too many vars = 
+	"too many arguments after '?'"
+
+def error too few vars = 
+	"too few arguments after '?'"
+
+def error signed mismatch = 
+	"signed/unsigned mismatch ('#t', '#t')"
+
+def error case type = 
+	"case: invalid type '#t' (must be a '#t')"
+
+def error case not constant = 
+	"case: invalid constant"
+
+def error cant open file = 
+	"can't open input file '#s'"
+
+def error circular dependency = 
+	"can't import module: circular dependency"
+
+def error returned arg equ = 
+	"returned argument not supported in equates"
+
+def error cast void = 
+	"can't cast a void expression"
+
+def error cast pointer to different size =
+	"can't cast pointer to different size"
+
+def error unknown size = 
+	"unknown size for: #t"
+
+def error must be initializer = 
+	"the exression must have a returned argument or must be an initializer"
+
+def error invalid initializer type =
+	"invalid initializer type"
+
+def error bad argument number =
+	"bad number of arguments"
+
+def error too few arguments =
+	"too few arguments"
+
+def error too many arguments =
+	"too many arguments"
+
+def error incompatible array size = 
+	"incompatible size of arrays"
+
+def error not an union =
+	"'#t' is not an union"
+	
+def error not a struct =
+	"'#t' is not a struct"
+
+def error circular dependency type = 
+	"circular dependency with definition of '#t'"
+
+def error circular typedefs =
+	"circular dependency with typedef '#t' "
+
+def error circular dependency function = 
+	"recursive call of '#s', the return type must be explicitely declared"
+
+def error circular dependency equate = 
+	"recursive call of the equate '#s' is not permitted"
+
+def error circular dependency variable = 
+	"recursive evaluation of the variable '#s'"
+
+def error missing block =
+	"missing block"
+
+def error not iterator =
+	"unexpected block, '#s' is not an iterator"
+
+def error unexpected block =
+	"unexpected block, '#s' does not include any yield"
+
+def error must be a pointer to struct or array =
+	"'#s' must be a pointer to a struct or an array"
+//[cf]
+
+//[of]:compiler session
+//[of]:load module
+//[c]Load a module
+//[c]Returns nil if the load fails
+//[c]
+public func load module (
+		self: compiler session, 
+		filename: string,
+		path: include directory)
+
+	// Test if already loaded
+	each (modules (self)) ? e
+		equ m = e : module
+		if is equal (name (m), filename)
+			return m
+		end
+	end
+	
+	// Load the module
+	def module = new module (bundle (self), filename)
+	append (modules (self), module)
+	loading (module) = true
+
+	def cc: local compiler
+	initialize (cc, self, bundle (self), module)
+	def ok = start (cc, path)
+	release (cc)
+	if ~ ok 
+		return nil
+	end
+	
+	loading (module) = false
+	return module
+
+end
+//[cf]
+//[of]:start
+//[c]Starts the compilation
+//[c]Returns nil if the compilation fails, returns the root module otherwise.
+//[c]
+public func start (
+		self	: compiler session,
+		bundle	: memory bundle,
+		filename	: string,
+		path	: list,
+		defines	: dictionary,
+		unicode	: bool)
+
+	bundle (self) = bundle
+	initialize (modules (self), bundle)
+	unicode (self)	= unicode
+	defines (self)	= defines
+	
+	return load module (self, filename, first (path):include directory)
+
+end
+//[cf]
+//[cf]
+//[of]:compiler
+//[of]:initialize - release
+//[of]:initialize
+//[c]DESCRIPTION
+//[c]	Initialize the compilation
+//[c]
+//[c]ARGUMENTS
+//[c]	session
+//[c]		The compilation session. the session gives an access to the
+//[c]		already loaded modules (load module (...)).
+//[c]	bundle
+//[c]		The memory bundle to store the parse tree and all attached
+//[c]		objects.
+//[c]	module
+//[c]		A newly created module. It is the 'output' of the compiler.
+//[c]
+func initialize (
+		cc: compiler,
+		session: compiler session, 
+		bundle: memory bundle, 
+		module: module)
+
+	bundle (cc) = bundle
+	session (cc) = session
+ 	module (cc) = module
+	number of errors (cc) = 0
+
+	current scope (cc) = global scope (cc)
+	current function (cc) = nil
+	current iterator (cc) = nil
+	current loop level (cc) = 0 
+	current exposition (cc) = false
+	current directives (cc) = nil
+	current block (cc) = nil
+	current inside equate (cc) = false
+
+	initialize (imports (cc), 256)
+	initialize (global scope (cc), nil)
+	initialize builtin types (cc)
+	initialize builtin definitions (cc, bundle)
+
+end
+//[c]
+//[c]SUB-FUNCTIONS
+//[of]:	initialize builtin types (cc)
+//[c]Initialize builtin types
+//[c]
+//[of]:add builtin type
+//[c]Add an alias for a type
+//[c]
+func add builtin type (cc: compiler, name: string, type: named type)
+	add (types (global scope (cc)), name, type)	
+end
+//[cf]
+
+func initialize builtin types (cc: compiler)
+
+	add builtin type (cc, tn void, void type)
+	add builtin type (cc, tn byte, byte type)
+	add builtin type (cc, tn word, word type)
+	add builtin type (cc, tn dword, dword type)
+	add builtin type (cc, tn qword, qword type)
+	add builtin type (cc, tn octet, octet type)
+	add builtin type (cc, tn short, short type)
+	add builtin type (cc, tn int, int type)
+	add builtin type (cc, tn long, long type)
+	add builtin type (cc, tn bool, bool type)
+	add builtin type (cc, tn achar, char type)
+	add builtin type (cc, tn wchar, wchar type)
+
+	if unicode (session (cc))
+		add builtin type (cc, tn char, wchar type)
+	else
+		add builtin type (cc, tn char, char type)
+	end
+	
+end
+//[cf]
+//[of]:	initialize builtin definitions (cc, bundle)
+func initialize builtin definitions (cc: compiler, bundle: memory bundle)
+
+	equ empty location = 0
+
+	///////////////////////////////////////////////////////////////////////////
+	// Builtin functions
+	///////////////////////////////////////////////////////////////////////////
+	add definition (cc, "nil",      empty sig, nil type , d nil)
+	add definition (cc, "break",    empty sig, void type, d break)
+	add definition (cc, "continue", empty sig, void type, d continue)
+
+	///////////////////////////////////////////////////////////////////////////
+	// Void pointer definitions
+	///////////////////////////////////////////////////////////////////////////
+	def void ptr type = pointer (void type)
+	def p p = new signature (bundle, void ptr type, void ptr type)
+	def p = new signature (bundle, void ptr type)
+	
+	add definition (cc, op at,     p  , nil,      d pointer at)
+	add definition (cc, op assign, p p, void type, d pointer assign)
+	add definition (cc, op eq    , p p, bool type, d pointer eq    )
+	add definition (cc, op ne    , p p, bool type, d pointer ne    )
+	add definition (cc, "super"  , p  , nil     , d super         )
+	add definition (cc, "is nil" , p  , bool type, d is nil        )
+	add definition (cc, "not nil", p  , bool type, d not nil       )
+	
+	///////////////////////////////////////////////////////////////////////////
+	// Array pointer definitions
+	///////////////////////////////////////////////////////////////////////////
+	// Create the ancestor of all arrays
+	def void ary type = new array type (bundle, 0, void type)
+	def ary ptr type = pointer (void ary type)
+
+	def a a = new signature (bundle, ary ptr type, ary ptr type)
+	def a i = new signature (bundle, ary ptr type, dword type)
+	def a = new signature (bundle, ary ptr type)
+
+	add definition (cc, op le,         a a, bool type, d pointer le)
+	add definition (cc, op lt,         a a, bool type, d pointer lt)
+	add definition (cc, op ge,         a a, bool type, d pointer ge)
+	add definition (cc, op gt,         a a, bool type, d pointer gt)
+	
+	add definition (cc, op at,         a  , nil,       d array at)
+	add definition (cc, op at,         a i, nil,       d array at)
+	add definition (cc, op add,        a i, nil,       d array add)
+	add definition (cc, op sub,        a i, nil,       d array sub)
+	add definition (cc, op sub,        a a, int type,   d array diff)
+	add definition (cc, op pre inc,    a,   nil,       d array pre inc)
+	add definition (cc, op pre dec,    a,   nil,       d array pre dec)
+	add definition (cc, op post inc,   a,   nil,       d array post inc)
+	add definition (cc, op post dec,   a,   nil,       d array post dec)
+	add definition (cc, op assign add, a i, void type, d array assign add)
+	add definition (cc, op assign sub, a i, void type, d array assign sub)
+	
+	///////////////////////////////////////////////////////////////////////////
+	// Boolean definitions
+	///////////////////////////////////////////////////////////////////////////
+	def b b = new signature(bundle, bool type, bool type)
+	def b = new signature(bundle, bool type)
+	
+	add definition (cc, "true",     empty sig, bool type, d true)
+	add definition (cc, "false",    empty sig, bool type, d false)
+	add definition (cc, op and,     b b      , bool type, d bool and)
+	add definition (cc, op or,      b b      , bool type, d bool or)
+	add definition (cc, op xor,     b b      , bool type, d bool xor)
+	add definition (cc, op not,     b        , bool type, d bool not)
+	add definition (cc, op andand,  b b      , bool type, d bool andand)
+	add definition (cc, op oror,    b b      , bool type, d bool oror)
+	
+	add definition (cc, op eq, b b, bool type, d bool eq)
+	add definition (cc, op ne, b b, bool type, d bool ne)
+	
+	add definition (cc, op assign,     b b, void type, d assign)
+	add definition (cc, op assign and, b b, void type, d assign and)
+	add definition (cc, op assign or,  b b, void type, d assign or)
+	add definition (cc, op assign xor, b b, void type, d assign xor)
+	add definition (cc, op assign not, b,   void type, d assign not)
+	
+	///////////////////////////////////////////////////////////////////////////
+	// Numerical definitions
+	///////////////////////////////////////////////////////////////////////////
+	add numeric definitions (cc, byte type)
+	add numeric definitions (cc, word type)
+	add numeric definitions (cc, dword type)
+	add numeric definitions (cc, qword type)
+	add numeric definitions (cc, octet type)
+	add numeric definitions (cc, short type)
+	add numeric definitions (cc, int type)
+	add numeric definitions (cc, long type)
+	add numeric definitions (cc, char type) 
+	add numeric definitions (cc, wchar type) 
+
+end
+
+//[of]:add builtin definition
+//[c]Add a builtin definition
+//[c]
+func add builtin definition (cc: compiler, definition: definition)
+
+	add definition (definitions (global scope (cc)), definition)
+
+end
+//[cf]
+//[of]:add definition (name, signature, type, opcode, lvalue)
+//[c]Add a definition in the current scope
+//[c]
+func add definition (
+		cc: compiler,
+		name: string, 
+		signature: signature,
+		type: type,
+		opcode: definition code,
+		lvalue: bool)
+
+	def d = allocate (bundle (cc) , sizeof local definition) : definition
+
+	initialize (
+		d, 
+		name, 
+		signature, 
+		type, 
+		opcode, 
+		lvalue, 
+		current exposition (cc), 
+		nil,
+		0) // empty location
+
+	add builtin definition (cc, d)
+
+end
+//[cf]
+//[of]:add definition (name, signature, type, opcode)
+//[c]Add a definition in the current scope
+//[c]
+func add definition (
+		cc: compiler,
+		name: string, 
+		signature: signature,
+		type: type,
+		opcode: definition code)
+
+	add definition (cc, name, signature, type, opcode, false)
+
+end
+//[cf]
+//[of]:add comparators
+//[c]Add comparators
+//[c]
+func add comparators (cc: compiler, sig: signature)
+
+	add definition (cc, op eq, sig, bool type, d eq)
+	add definition (cc, op ne, sig, bool type, d ne)
+	add definition (cc, op le, sig, bool type, d le)
+	add definition (cc, op lt, sig, bool type, d lt)
+	add definition (cc, op ge, sig, bool type, d ge)
+	add definition (cc, op gt, sig, bool type, d gt)
+
+end
+//[cf]
+//[of]:add numeric definitions
+//[c]Add definitions for numerical types
+//[c]
+func add numeric definitions (cc: compiler, type: type)
+
+	def sig1 = new signature (bundle (cc), type)
+	def sig2 = new signature (bundle (cc), type, type)
+	
+	add comparators (cc, sig2)
+	
+	add definition (cc, op add,      sig2, type, d add)
+	add definition (cc, op sub,      sig2, type, d sub)
+	add definition (cc, op mul,      sig2, type, d mul)
+	add definition (cc, op div,      sig2, type, d div)
+	add definition (cc, op mod,      sig2, type, d mod)
+	
+	add definition (cc, op add,      sig1, type, d pos)
+	add definition (cc, op sub,      sig1, type, d neg)
+	add definition (cc, op pre inc,  sig1, type, d pre inc)
+	add definition (cc, op pre dec,  sig1, type, d pre dec)
+	add definition (cc, op post inc, sig1, type, d post inc)
+	add definition (cc, op post dec, sig1, type, d post dec)
+	
+	add definition (cc, op and,   sig2, type, d and)
+	add definition (cc, op or,    sig2, type, d or)
+	add definition (cc, op xor,   sig2, type, d xor)
+	add definition (cc, op not,   sig1, type, d not)
+	
+	add definition (cc, op assign,        sig2, void type, d assign)
+	add definition (cc, op assign add,    sig2, void type, d assign add)
+	add definition (cc, op assign sub,    sig2, void type, d assign sub)
+	add definition (cc, op assign mul,    sig2, void type, d assign mul)
+	add definition (cc, op assign div,    sig2, void type, d assign div)
+	add definition (cc, op assign mod,    sig2, void type, d assign mod)
+	add definition (cc, op assign shl,    sig2, void type, d assign shl)
+	add definition (cc, op assign shr,    sig2, void type, d assign shr)
+	add definition (cc, op assign and,    sig2, void type, d assign and)
+	add definition (cc, op assign or,     sig2, void type, d assign or)
+	add definition (cc, op assign xor,    sig2, void type, d assign xor)
+	add definition (cc, op assign not,    sig1, void type, d assign not)
+	add definition (cc, op assign neg,    sig1, void type, d assign neg)
+
+	def sigs32 = new signature (bundle (cc), type, dword type)
+	add definition (cc, op shl       , sigs32, type, d shl)
+	add definition (cc, op shr       , sigs32, type, d shr)
+	add definition (cc, op assign shl, sigs32, void type, d assign shl)
+	add definition (cc, op assign shr, sigs32, void type, d assign shr)
+
+	def sigs16 = new signature (bundle (cc), type, word type)
+	add definition (cc, op shl       , sigs16, type, d shl)
+	add definition (cc, op shr       , sigs16, type, d shr)
+	add definition (cc, op assign shl, sigs16, void type, d assign shl)
+	add definition (cc, op assign shr, sigs16, void type, d assign shr)
+
+	def sigs8 = new signature (bundle (cc), type, byte type)
+	add definition (cc, op shl       , sigs8, type, d shl)
+	add definition (cc, op shr       , sigs8, type, d shr)
+	add definition (cc, op assign shl, sigs8, void type, d assign shl)
+	add definition (cc, op assign shr, sigs8, void type, d assign shr)
+
+end
+//[cf]
+//[cf]
+//[cf]
+//[of]:release
+//[c]DESCRIPTION
+//[c]	Release all resources allocated by the compiler object
+//[c]
+func release (cc: compiler)
+
+	release (current scope (cc))
+	release (imports (cc))
+
+end
+//[cf]
+//[cf]
+//[of]:compile
+//[of]:start
+//[c]DESCRIPTION
+//[c]	Start the compilation
+//[c]
+//[c]ARGUMENTS
+//[c]	cc
+//[c]		The compiler object
+//[c]	path
+//[c]		The list of directories to search for imports.
+//[c]
+//[c]RETURN VALUE
+//[c]	Return true if the module has been compiled without errors.
+//[c]
+func start (cc: compiler, path: include directory)
+
+	def module = module (cc)
+	def bundle = bundle (cc)
+
+	// initialize file buffer
+	def filename = name (module)
+	def fb: local file buffer
+	def code = initialize (fb, filename, true)
+	if code <> fb ok
+		error (cc, 0, error cannot open file, filename)
+	else
+	
+		// this bundle will be deleted when the module will be fully built
+		equ temp bundle = bundle
+	
+		// parse the source code		
+		def tree = run (bundle, temp bundle, filename, base (fb) : string, defines (session (cc)), unicode (session (cc)))
+
+		// the file buffer can be freed now		
+		release (fb)
+
+		// start pass 2 if no error in pass 1
+		if not nil (tree)
+
+			// extend the include path with the directory
+			def include: local include directory
+			next sibling (include) = path
+			set directory (include, file path (bundle (cc), filename))
+			path (cc) = include
+
+			// this list store pairs node/object to process in pass 3
+			def list: local collection of program elements
+			initialize (list, temp bundle)
+			
+			// pass 2 - declare types
+			if number of errors (cc) < max errors
+				declare types (cc, list, tree)
+			end
+			
+			// pass 3 - declare functions
+			if number of errors (cc) < max errors
+				declare definitions (cc, list)
+			end
+			
+			// pass 4 - define types not defined yet
+			if number of errors (cc) < max errors
+				define types (cc, list)
+			end
+
+			// pass 5 - define definitions not defined yet
+			if number of errors (cc) < max errors
+				define definitions (cc, list)
+			end
+
+		end
+
+	end
+
+	return number of errors (cc) == 0
+
+end
+//[c]
+//[c]SUB-FUNCTIONS
+//[of]:	declare types
+//[c]Declare all types
+//[c]
+//[c]	An ordered list of definition is built during this pass in order to 
+//[c]	speed up next pass and to keep association between the
+//[c]	source node and the declared object.
+//[c]	
+//[c]	Import are also performed during this pass.
+//[c]
+//[c]	Sub functions:
+//[of]:	get fullname (cc, module name)
+//[c]
+func get fullname (cc: compiler, module name: string)
+
+	def filename = module name
+	def fullname = string buffer
+	
+	def p = path (cc)
+	while not nil (p)
+
+		remove all (fullname)
+		append (fullname, directory (p))
+		if ~ends with (directory (p), $/) 
+			append (fullname, $/)
+		end
+		append (fullname, filename)
+		append (fullname, ".zc")
+
+		to OS name(as string (fullname))
+			
+		if file exists (as string (fullname))
+			filename = new string (bundle (cc), as string (fullname))
+			break
+		end
+		p = next (p)
+		
+	end
+
+	release (fullname)
+
+	return filename
+
+end
+//[cf]
+//[of]:	add import (cc, module, expose)
+//[c]
+func add import (cc: compiler, module: module, expose: bool): void
+
+	// Check if already imported
+	each (imports (cc)) ? m
+		if m == module
+			return
+		end
+	end
+	
+	// Add it to the list
+	add (imports (cc), module)
+	
+	// Register in the list of public import
+	if expose
+		add (module (cc), module)
+	end
+
+	each (exposed imports (module)) ? m
+		add import (cc, m : module, expose)
+	end
+
+	each (exposed definitions (module)) ? e
+		add global definition (cc, e : definition, false)
+	end
+	
+	each (exposed types (module)) ? a
+		add global type (cc, a : named type, false)
+	end
+
+end
+//[cf]
+//[c]
+func declare types (
+		cc: compiler, 
+		list: collection of program elements, 
+		tree: collection, 
+		expose: bool,
+		base directives: set of directives) : void
+
+	each (tree) ? n
+		if number of errors (cc) >= max errors
+			return
+		end
+		equ node = n : node
+		switch code (node)
+//[of]:		- import
+//[c]
+	case nc extern
+		equ source = node: string node
+		
+		def filename = get fullname (cc, value (source))
+		def module = load module (session (cc), filename, path (cc))
+		if is nil (module)
+			error (cc, source, error cant open file, filename)
+			// fatal error
+			return
+		elsif loading (module)
+			error (cc, source, error circular dependency)
+			// fatal error
+			return
+		else
+			add import (cc, module, expose)
+			
+			// Add the import to the module
+			add (cc, new module expression (
+				bundle (cc), 
+				void type, 
+				e import, 
+				module))
+		end
+
+//[cf]
+//[of]:		- section
+//[c]
+	case nc section
+
+		// get parameters
+		equ source = node : section node
+		def mode = mode (source)
+		def content = content (source)
+		def source directives = directives (source)
+
+		def section expose = (mode == expose public)
+		def section directives = 
+			get directives (cc, base directives, source directives)
+		
+		declare types (
+			cc, 
+			list, 
+			content, 
+			section expose,
+			section directives)
+	
+//[cf]
+//[of]:		- redirect definition
+//[c]declare typedef
+//[c]
+	case nc redirect definition
+	
+		// get parameters
+		equ source = node : redirect node
+		
+		// create the (incomplete) type
+		def redirect = 
+			new redirect type (
+				bundle (cc), 
+				expose, 
+				module (cc), 
+				source)
+
+		// add the redirection to the dictionary
+		add global type (cc, redirect, expose)
+
+		// add the redirection to the pass 3 list
+		add (list, source, redirect)
+
+//[cf]
+//[of]:		- structure definition
+//[c]declare structure
+//[c]
+	case nc structure definition
+	
+		// get the structure node
+		equ source = node : structure node
+
+		// get the extended directives
+		def directives = 
+			get directives (cc, base directives, directives (source))
+
+		// create the (incomplete) structure
+		def structure = 
+			new structure type (
+				bundle (cc), 
+				expose, 
+				directives,
+				module (cc), 
+				source)
+				
+		// create the pointer
+		def name = name (source)
+		def pointer =
+			new redirect type (
+				bundle (cc),
+				expose,
+				name,
+				pointer (structure),
+				module (cc),
+				line (source))
+
+		// we want to avoid two error messages when a
+		// structure is defined twice (one for the structure,
+		// and one for the pointer).
+		def t = find type (cc, name (structure))
+		if not nil (t) && is structure (t)
+			error already defined (cc, name, line (source), t)
+		else
+			add global type (cc, pointer, expose)
+			add global type (cc, structure, expose)
+
+			// add it to the pass 3 list
+			add (list, source, structure)
+		end
+
+//[cf]
+//[of]:		- enumeration definition
+//[c]declare enumeration
+//[c]
+	case nc enumeration definition
+	
+		// get parameters
+		equ source = node : enumeration node
+		
+		// create the (incomplete) type
+		def enumeration = 
+			new enumeration type (
+				bundle (cc), 
+				expose, 
+				module (cc), 
+				source)
+
+		// add it to the dictionary
+		add global type (cc, enumeration, expose)
+
+		// add it to the pass 3 list
+		add (list, source, enumeration)
+
+//[cf]
+//[of]:		- function, equate, iterator definition
+//[c]
+	case nc variable definition,
+		nc function definition, 
+		nc equate definition, 
+		nc iterator definition
+
+		// add it to the pass 3 list
+		add (list, node, nil, expose, base directives)
+
+//[cf]
+		end
+	end
+
+end
+//[c]
+func declare types (
+		cc: compiler, 
+		list: collection of program elements, 
+		tree: collection)
+
+	// default initial values:
+	// - private by default
+	// - no directive
+	def expose = false
+	def directives = new set of directives (bundle (cc), nil)
+
+	declare types (cc, list, tree, expose, directives)
+
+end
+//[cf]
+//[of]:	declare definitions
+//[c]
+func declare definitions (cc: compiler, list: collection of program elements)
+
+	each (list) ? e
+		if number of errors (cc) >= max errors
+			return
+		end
+		def node = node (e)
+		def expose = expose (e)
+		def directives = directives (e)
+		switch code (node)
+//[of]:		- variable definition
+//[c]declare variable
+//[c]
+	case nc variable definition
+
+		equ source = node : variable node
+		def variable = declare variable (cc, source, expose, directives, false)
+	
+		if not nil (variable)
+
+			// Save 'node -> variable' association
+			value (e) = variable
+
+			// Add the definition to the module
+			add (cc, new variable expression (
+				bundle (cc), 
+				void type, 
+				e define variable, 
+				variable))
+
+		end
+
+//[cf]
+//[of]:		- function definition
+//[c]declare function
+//[c]
+	case nc function definition
+
+		equ source = node : function node
+		def function = declare function (cc, source, expose, directives)
+	
+		if not nil (function)
+
+			// Save 'node -> function' association
+			value (e) = function
+
+			// Add the definition to the module
+			add (cc, new function expression (
+				bundle (cc), 
+				void type, 
+				e define function,
+				function))
+
+		end
+
+//[cf]
+//[of]:		- equate definition
+//[c]declare equate
+//[c]
+	case nc equate definition
+
+		equ source = node : equate node
+		def equate = declare equate (cc, source, expose, false)
+
+		if not nil (equate)
+	
+			// Save 'node -> equate' association
+			value (e) = equate
+
+		end
+
+//[cf]
+//[of]:		- iterator definition
+//[c]declare iterator
+//[c]
+	case nc iterator definition
+
+		equ source = node : iterator node
+		def iterator = declare iterator (cc, source, expose, false)
+
+		if not nil (iterator)
+			// Save 'node -> iterator' association
+			value (e) = iterator
+		end
+
+//[cf]
+		end
+	end
+
+end
+//[cf]
+//[of]:	define types
+//[c]define everything
+//[c]
+func define types (cc: compiler, list: collection of program elements)
+
+	each (list) ? e
+		if number of errors (cc) >= max errors
+			return
+		end
+		def node = node (e)
+		def value = value (e)
+		
+		// do not attempt to define something
+		// if the object were not created
+		if not nil (value)
+
+			switch code (node)
+//[of]:			- redirect definition
+//[c]
+	case nc redirect definition
+		define redirect (cc, value : redirect type)
+//[cf]
+//[of]:			- structure definition
+//[c]
+	case nc structure definition
+		define structure (cc, value : structure type)
+//[cf]
+//[of]:			- enumeration definition
+//[c]
+	case nc enumeration definition
+		define enumeration (cc, value : enumeration type)
+//[cf]
+			end
+
+		end
+	end
+
+end
+//[cf]
+//[of]:	define definitions
+//[c]define everything
+//[c]
+func define definitions (cc: compiler, list: collection of program elements)
+
+	each (list) ? e
+		if number of errors (cc) >= max errors
+			return
+		end
+		def node = node (e)
+		def value = value (e)
+		
+		// do not attempt to define something
+		// if the object were not created
+		if not nil (value)
+
+			switch code (node)
+//[of]:			- variable definition
+//[c]define variable
+//[c]
+	case nc variable definition
+		define variable (cc, value : variable)
+//[cf]
+//[of]:			- function definition
+//[c]define function
+//[c]
+	case nc function definition
+		define function (cc, value : function)
+//[cf]
+//[of]:			- equate definition
+//[c]define equate
+//[c]
+	case nc equate definition
+		define equate (cc, value : equate)
+//[cf]
+//[of]:			- iterator definition
+//[c]define iterator
+//[c]
+	case nc iterator definition
+		define iterator (cc, value : iterator)
+//[cf]
+			end
+
+		end
+	end
+
+end
+//[cf]
+//[cf]
+//[cf]
+
+//[of]:define objects
+//[of]:define variable
+//[c]Define a variable
+//[c]
+func define variable (cc: compiler, variable: variable)
+
+	def status = resolve status (variable)
+	if status == rs resolved
+		return true
+	elsif status == rs invalid
+		return false
+	elsif status == rs resolving
+		error (cc, line (variable), error circular dependency variable, name (variable))
+		return false
+	end
+
+	// process content
+	set resolving (variable)
+	def ok = do define variable (cc, variable)
+	resolve status (variable) = (ok -> rs resolved, rs invalid)
+	return ok
+
+end
+//[c]
+func do define variable (cc: compiler, variable: variable)
+
+	def source = source (variable) : variable node
+
+	def initial value = nil: expression
+	def reference = nil: expression
+	def proxy = nil: expression
+	def type: type
+
+	// Retrieve the type
+	if not nil (type (source))
+
+		type = get type (cc, type (source))
+		if is nil (type)
+			return false
+		end
+
+	// Retrieve the expression to assign to the variable
+	elsif not nil (initial value (source))
+
+		initial value = get expression (cc, initial value (source))
+		if is nil (initial value)
+			return false
+		end
+		type = type (initial value)
+
+	// Retrieve the expression to assign to the variable
+	else
+
+		reference = get expression (cc, reference (source))
+		if is nil (reference)
+			return false
+		end
+
+		if opcode (reference) == e sequence
+			equ s = reference : sequence expression
+			def seq = sequence (s)
+			proxy = seq
+			reference = next sibling (proxy) : expression
+			type = type (reference)
+		elsif(
+			is initializer (reference) || 
+			is litteral string (reference) ||
+			is function reference (reference) ||
+			is reference (reference) )
+
+			//type = target type (type (reference): pointer type)
+			type = type (reference)
+		else
+			error (cc, reference (source), error must be initializer)
+			return false
+		end
+
+	end
+
+	// update the type of the variable
+	type (variable) = effective type (type)
+	storage type (variable) = type
+	lvalue (variable) = is lvalue (type)
+
+	if ~ is import (source)
+		// check that the type is defined
+		check size (cc, source, type)
+		
+		// update the variable
+		initial value (variable) = initial value
+		proxy (variable) = proxy
+		reference (variable) = reference
+		defined (variable) = true
+	end
+
+	return true
+
+end
+//[cf]
+//[of]:define function
+//[c]Define a function
+//[c]
+func define function (cc: compiler, function: function)
+
+	def status = resolve status (function)
+	if status == rs resolved
+		return true
+	elsif status == rs invalid
+		return false
+	elsif status == rs resolving
+		error (cc, line (function), error circular dependency function, name (function))
+		return false
+	end
+
+	// setup expose, scope, function then process content
+	def ok : bool
+	set resolving (function)
+	with exposition (cc, expose (function)) ?
+		with directives (cc, directives (function)) ?
+			with current function (cc, function) ?
+				ok = do define function (cc, function)
+			end
+		end
+	end
+
+	resolve status (function) = (ok -> rs resolved, rs invalid)
+	return ok
+
+end
+//[c]
+func do define function (cc: compiler, function: function)
+
+	// add arguments
+	add local definitions (cc, arguments (function))
+
+	def source = source (function) : function node
+	def source body = body (source)
+	def body = get sequence of instructions (cc, source body)
+	if is nil (body)
+		return false
+	end
+
+	define (function, body)
+		
+	// Set-up the return type if it was not set
+	if is nil (type (function))
+		// Still no type: use void
+		def found type = current found type (cc)
+		type (function) = (is nil (found type) -> void type, found type)
+	end
+	
+	// Check that there is no missing return
+	if ~ is void (type (function))
+		if ~ always return (instructions (function))
+			error (cc, source, error missing return, name (function))
+			return false
+		end
+	end
+
+	return true
+
+end
+//[cf]
+//[of]:define equate
+//[c]Define an equate
+//[c]
+func define equate (cc: compiler, equate: equate)
+
+	def status = resolve status (equate)
+	if status == rs resolved
+		return true
+	elsif status == rs invalid
+		return false
+	elsif status == rs resolving
+		error (cc, line (equate), error circular dependency equate, name (equate))
+		return false
+	end
+
+	// setup expose, scope, function then process content
+	def ok : bool
+	set resolving (equate)
+	with exposition (cc, expose (equate)) ?
+		within equate (cc, global (source (equate) : equate node)) ? 
+			ok = do define equate (cc, equate)
+		end
+	end
+
+	resolve status (equate) = (ok -> rs resolved, rs invalid)
+	return ok
+
+end
+//[c]
+func do define equate (cc: compiler, equate: equate)
+
+	def source = source (equate) : equate node
+	def source value = value (source)
+
+	// Get the value
+	add local definitions (cc, arguments (equate))
+	def value = get expression (cc, source value)
+	if is nil (value)
+		return false
+	end
+	
+	value (equate) = value
+	type (equate) = type (value)
+	lvalue (equate) = lvalue (value)
+
+	return true
+
+end
+//[cf]
+//[of]:define iterator
+//[c]Define an iterator
+//[c]
+func define iterator (cc: compiler, iterator: iterator)
+
+	def status = resolve status (iterator)
+	if status == rs resolved
+		return true
+	elsif status == rs invalid
+		return false
+	elsif status == rs resolving
+		error (cc, line (iterator), error circular dependency equate, name (iterator))
+		return false
+	end
+
+	// setup expose, scope, function then process content
+	def ok : bool
+	set resolving (iterator)
+	with exposition (cc, expose (iterator)) ?
+		with current iterator (cc, iterator) ?
+			within equate (cc, global (source (iterator) : iterator node)) ?
+				ok = do define iterator (cc, iterator)
+			end
+		end
+	end
+
+	resolve status (iterator) = (ok -> rs resolved, rs invalid)
+	return ok
+
+end
+//[c]
+func do define iterator (cc: compiler, iterator: iterator)
+
+	def source = source (iterator) : iterator node
+	def source body = body (source)
+
+	// add arguments in the scope
+	add local definitions (cc, arguments (iterator))
+
+	// Get the body
+	def body = get sequence of instructions (cc, source body)
+	if is nil (body)
+		return false
+	end
+	
+	instructions (iterator) = first (body)
+
+	return true
+
+end
+//[cf]
+
+//[of]:define redirect
+func define redirect (cc: compiler, type: redirect type)
+
+	if ~ is resolved (type)
+
+		// prevent circular dependencies
+		if is resolving (type)
+			error (cc, line (type), error circular typedefs, type)
+			return nil
+		end
+	
+		set resolving (type)
+		with exposition (cc, expose (type)) ?
+			def source = source (type) : redirect node
+			real type (type) = get type (cc, type (source))
+		end
+		set resolved (type)
+
+	end
+	
+	return real type (type)
+
+end
+//[cf]
+//[of]:define enumeration
+func define enumeration (cc: compiler, enumeration: enumeration type)
+
+	// already resolved
+	if is resolved (enumeration)
+		return
+	end
+
+	// prevent circular dependencies
+	if is resolving (enumeration)
+		error (cc, line (enumeration), error circular dependency type, enumeration)
+		return
+	end
+	set resolving (enumeration)
+	def expose = expose (enumeration)
+	with exposition (cc, expose) ?
+
+		def source = source (enumeration) : enumeration node
+		def content = content (source)
+	
+		if not nil (content)
+			def item value = 0
+			each (content (source)) ? item
+				def item name = name (item)
+				def source value = value (item)
+		
+				if not nil (source value)
+					item value = get constant integer (cc, source value)
+				end
+		
+				def enumeration item = 
+					new enumeration item (
+						bundle (cc), 
+						item name, 
+						enumeration, 
+						item value,
+						expose,
+						module (cc),
+						item)
+				
+				add global definition (cc, enumeration item, expose)
+				
+				// increment counter
+				++ item value
+		
+			end
+		end
+		
+		defined (enumeration) = true
+
+	end
+	set resolved (enumeration)
+
+end
+//[cf]
+//[of]:define structure
+func define structure (cc: compiler, structure: structure type)
+
+	// already resolved
+	if is resolved (structure)
+		return
+	end
+
+	// prevent circular dependencies
+	if is resolving (structure)
+		error (cc, line (structure), error circular dependency type, structure)
+		return
+	end
+	set resolving (structure)
+	with exposition (cc, expose (structure)) ?
+		with directives (cc, directives (structure)) ?
+
+			def source = source (structure) : structure node
+			
+			// get the is union flag
+			def is union = is union (source)
+		
+			// retrieve the parent structure
+			def parent = nil : structure type
+			def source of parent = parent (source)
+			if not nil (source of parent)
+				parent = get structure (cc, source of parent, is union)
+			end
+		
+			// it is a definition, read content
+			def source attributes = attributes (source)
+			if not nil (source attributes)
+		
+				// Test if the parent structure is defined
+				// This condition is not required when importing a type.
+				// It allows to define inheritance of structures without having
+				// to define them.
+				if not nil (parent) && ~ defined (parent)
+					error (cc, source of parent, error parent undefined, structure)
+					parent = nil
+				end
+		
+				def attributes : local collection
+				initialize (attributes)
+				each (source attributes) ? a
+					equ source attribute = a : attribute node
+					
+					// get exposition
+					def expose : bool
+					switch mode (source attribute)
+					case expose default
+						expose = expose (structure)
+					case expose public
+						expose = true
+					case expose private
+						expose = false
+					end
+		
+					// get name
+					def attribute name = name (source attribute)
+					
+					// get type
+					def source type = type (source attribute)
+					def attribute type = get type (cc, source type)
+				
+					if not nil (attribute type)
+			
+						// check that the size of the attribute is valid and known
+						check size (cc, source type, attribute type)
+				
+						// create the attribute
+						def attribute = new attribute (
+							bundle (cc), 
+							attribute name, 
+							attribute type,
+							expose,
+							structure,
+							module (cc),
+							source attribute)
+						
+						append (attributes, attribute)
+				
+						// create accessor
+						add global definition (cc, attribute, expose)
+					end
+										
+				end
+			
+				define (structure, parent, attributes)
+				
+			// it is a declaration
+			else
+				define (structure, parent)
+			end
+		end
+	end
+
+	set resolved (structure)
+
+end
+//[c]
+//[c]Sub-functions:
+//[of]:get structure (cc, source, is union)
+//[c]Check the structure
+//[c]
+func get structure (cc: compiler, source: node, is union: bool)
+
+	def type = get type (cc, source)
+	if is nil (type) 
+		return nil
+	end
+	
+	if is union
+		if ~ is union (type)
+			error (cc, source, error not an union, type)
+			return nil
+		end
+	else
+		if ~ is struct (type)
+			error (cc, source, error not a  struct, type)
+			return nil
+		end
+	end
+
+	return type: structure type
+
+end
+//[cf]
+//[cf]
+//[cf]
+//[of]:declarations
+//[of]:delcare variable
+//[c]Delcares a variable
+//[c]
+//[c]Returns the variable definition or nil if an error occured
+//[c]
+func declare variable (
+		cc: compiler, 
+		source: variable node, 
+		expose: bool, 
+		base directives: set of directives,
+		local: bool)
+		
+	def directives = 
+		get directives (cc, base directives, directives (source))
+
+	def variable = new variable (
+			bundle (cc), 
+			name (source), 
+			expose,
+			directives,
+			module (cc),
+			source)
+
+	// add it to the dictionary
+	add definition (cc, variable, expose, local)
+
+	return variable
+
+end
+//[cf]
+//[of]:declare function
+//[c]Declares a function
+//[c]
+//[c]Returns the function definition or nil if an error occured
+//[c]
+func declare function (
+		cc: compiler, 
+		source: function node, 
+		expose: bool,
+		base directives: set of directives)
+
+	def returned arguments: [1] int
+
+	// Get arguments
+	def source arguments = arguments (source)
+	def arguments = get arguments (cc, source arguments, returned arguments)
+	if is nil (arguments)
+		return nil
+	end
+	if returned arguments [] > 1
+		error (cc, source, error too many returns)
+		return nil
+	end
+
+	// Check arguments
+	def name = name (source)
+	if ~ check arguments (cc, source, name, arguments)
+		return nil
+	end
+	
+	// Retrieve the type of the function
+	def source type = returned type (source)
+	def returned type = nil : type
+	if not nil (source type)
+		returned type = get registerable type (cc, source type)
+		if is nil (returned type)
+			return nil
+		end
+	elsif is nil (body (source))
+		// if it is an import (no body) and no returned type
+		// is defined, a void type is assumed
+		returned type = void type
+	end
+
+	// Get the directives
+	def directives = 
+		get directives (cc, base directives, directives (source))
+
+	// Create the function now
+	def function = new function (
+			bundle (cc),
+			new signature from (cc, arguments), 
+			arguments,
+			returned type,
+			expose,
+			directives,
+			module (cc),
+			source)
+
+	// Add it to the dictionary	
+	add global definition (cc, function, expose)
+	
+	if returned arguments [] == 1
+		declare extension (cc, function, arguments, false)
+	end
+
+	return function
+
+end
+
+//[cf]
+//[of]:declare equate
+//[c]Declares an equate
+//[c]
+//[c]Returns the equate definition object or nil if an error occured.
+//[c]
+func declare equate (cc: compiler, source: equate node, expose: bool, local: bool)
+
+	def returned arguments: [1] int
+
+	// Get arguments
+	def source arguments = arguments (source)
+	def arguments = get arguments (cc, source arguments, returned arguments)
+	if is nil (arguments)
+		return nil
+	end
+	if returned arguments [] > 1
+		error (cc, source, error too many returns)
+		return nil
+	end
+	
+	// Check arguments
+	def name = name (source)
+	if ~ check arguments (cc, source, name, arguments)
+		return nil
+	end
+	
+	// Create the equate definition now
+	def equate = new equate (
+			bundle (cc), 
+			name, 
+			new signature from (cc, arguments), 
+			arguments,
+			expose,
+			module (cc),
+			source)
+
+	// add it to the dictionary	
+	add definition (cc, equate, expose, local)
+	
+	if returned arguments [] == 1
+		declare extension (cc, equate, arguments, false)
+	end
+
+	return equate
+
+end
+//[cf]
+//[of]:declare iterator
+//[c]Declares an iterator
+//[c]
+//[c]Returns the ierator definition object or nil if an error occured.
+//[c]
+func declare iterator (cc: compiler, source: iterator node, expose: bool, local: bool)
+
+	def returned arguments: [1] int
+
+	// Get arguments
+	def source arguments = arguments (source)
+	def arguments = get arguments (cc, source arguments, returned arguments)
+	if is nil (arguments)
+		return nil
+	end
+	if returned arguments [] <> 0
+		error (cc, source, error no return arg in iterator)
+		return nil
+	end
+	
+	// Check arguments
+	def name = name (source)
+	if ~ check arguments (cc, source, name, arguments)
+		return nil
+	end
+	
+	// Create the equate definition now
+	def iterator = new iterator (
+			bundle (cc), 
+			name, 
+			new signature from (cc, arguments), 
+			arguments,
+			expose,
+			module (cc),
+			source)
+
+	// add it to the dictionary	
+	add definition (cc, iterator, expose, local)
+	
+	return iterator
+
+end
+//[cf]
+
+//[of]:declare extension
+//[c]Returns the list of arguments
+//[c]
+func declare extension (
+		cc: compiler, 
+		source definition: definition, 
+		source arguments: collection of arguments,
+		local: bool)
+
+	def returned type: type
+	def arguments = new collection of arguments (cc)
+	each (source arguments) ? a
+		if ~ is return (a)
+			def argument = 
+					new argument (
+						bundle (cc), 
+						name (a), 
+						type (a), 
+						is return (a),
+						module (cc),
+						source (a))
+			append (arguments, argument)
+		else
+			returned type = type (a)
+		end
+	end
+		
+	def extension = new extension (
+			bundle (cc),
+			new signature from (cc, arguments), 
+			returned type,
+			source definition,
+			source arguments)
+
+	add definition (cc, extension, expose (extension), local)
+
+end
+//[cf]
+//[cf]
+
+//[of]:get expressions
+//[of]:get expression
+func get expression (cc: compiler, node: node) : expression
+
+	switch code (node)
+//[of]:	- return
+	case nc return
+		equ source = node : returned node
+		def source expression = expression (source)
+
+		// get value
+		def value: expression
+		if not nil (source expression)
+			value = get expression (cc, source expression)
+			if is nil (value)
+				return nil
+			end
+		else
+			value = nil
+		end
+
+		check return (cc, source, value)
+
+		return new expression expression (
+			bundle (cc), 
+			void type, 
+			e primitive return, 
+			value)
+
+//[cf]
+//[of]:	- if
+	case nc if
+		equ source = node : condition node
+		def rules = rules (source)
+
+		def iil: local collection
+		initialize (iil)
+		
+		def ok = true
+		each (rules) ? c, a
+		
+			// get condition
+			def condition = nil : expression
+			if not nil (c)
+				condition = get condition (cc, c)
+				ok &= not nil (condition)
+			end
+			
+			// get action
+			def action = get block (cc, a)
+			ok &= not nil (action)
+			
+			if ok
+				append (iil, new condition (bundle (cc), condition, action))
+			end
+
+		end
+			
+		return ok -> 
+			new condition expression (bundle (cc), first (iil): condition item), 
+			nil
+
+//[cf]
+//[of]:	- while
+	case nc while
+		equ source = node : rule node
+
+		def condition = get condition (cc, condition (source))
+
+		++ (current loop level (cc))
+		def block = get block (cc, block (source))
+		-- (current loop level (cc))
+
+		return (not nil (condition) && not nil (block)) ->
+			new loop expression (bundle (cc), condition, block),
+			nil
+
+//[cf]
+//[of]:	- repeat
+	case nc repeat
+		equ source = node : loop node
+		
+		++ (current loop level (cc))
+		def block = get block (cc, block (source))
+		-- (current loop level (cc))
+
+		return not nil (block) ->
+			new repeat expression (bundle (cc), block),
+			nil
+
+//[cf]
+//[of]:	- switch
+	case nc switch
+		equ source = node : selectors node
+
+		def expression = get expression (cc, expression (source))
+		
+		// the type must be known to process each case
+		if is nil (expression)
+			return nil
+		end
+		
+		def type = type (expression)
+		
+		def sil: local collection
+		initialize (sil)
+		
+		each (selectors (source)) ? values, source block
+
+			def block = get block (cc, source block)
+
+			if not nil (values)
+
+				// get constants
+				def cl: local collection
+				initialize (cl)
+				each (values) ? v
+					def ce = get expression (cc, v)
+					if is nil (ce)
+						return nil
+					end
+					def constant type = type (ce)
+					if ~ match (constant type, type)
+						error (cc, v, error case type, constant type, type)
+					else
+						def value = 0
+						if is integer (constant type)
+							value = get constant integer (cc, v, ce)
+						elsif is char (constant type)
+							value = get constant char (cc, v, ce) : byte : int
+						elsif is wchar (constant type)
+							value = get constant wchar (cc, v, ce) : word : int
+						else
+							error (cc, v, error case not constant)
+						end
+						append (cl, new constant (bundle (cc), value))
+					end
+				end
+			
+				// get block
+				if not nil (block)
+					append (sil, new switch item (bundle (cc), cl, block))
+				end
+			
+
+			else
+
+				if not nil (block)
+					append (sil, new switch item (bundle (cc), block))
+				end
+
+			end
+		end
+		
+		return new switch expression (bundle (cc), expression, sil)
+
+//[cf]
+//[of]:	- variable definition
+	case nc variable definition
+
+		// declare the variable
+		def variable = declare variable (
+			cc, 
+			node : variable node, 
+			false, 
+			current directives (cc),
+			true)
+
+		if is nil (variable)
+			return nil
+		end
+		
+		// a local variable is immediately defined
+		if ~ define variable (cc, variable)
+			return nil
+		end
+
+		// return the definition of the variable as a void expression
+		return new variable expression (
+				bundle (cc), 
+				void type, 
+				e define variable, 
+				variable)
+
+//[cf]
+//[of]:	- equate definition
+	case nc equate definition
+	
+		// get the equate
+		def equate = declare equate (cc, node : equate node, false, true)
+		if is nil (equate)
+			return nil
+		end
+	
+		// not visible in the final tree
+		return new ignore expression (bundle (cc))
+
+//[cf]
+//[of]:	- iterator definition
+	case nc iterator definition
+	
+		// get the iterator
+		def iterator = declare iterator (cc, node : iterator node, false, true)
+		if is nil (iterator)
+			return nil
+		end
+	
+		// not visible in the final tree
+		return new ignore expression (bundle (cc))
+
+//[cf]
+//[of]:	- redirect definition
+	case nc redirect definition
+	
+		// get parameters
+		equ source = node : redirect node
+		
+		// create the (incomplete) type
+		def redirect = 
+			new redirect type (
+				bundle (cc), 
+				false, 
+				module (cc), 
+				source)
+
+		// add the redirection to the dictionary
+		add local type (cc, redirect)
+
+		// not visible in the final tree
+		return new ignore expression (bundle (cc))
+
+//[cf]
+//[of]:	- integer
+	case nc integer
+	
+		equ source = node : long node
+		return new litteral long expression (bundle (cc), int type, value (source))
+
+//[cf]
+//[of]:	- string
+	case nc string
+		equ source = node : string node
+		return new litteral string expression (bundle (cc), string type, value (source))
+
+//[cf]
+//[of]:	- wstring
+	case nc wstring
+		equ source = node : string node
+		return new litteral string expression (bundle (cc), wstring type, value (source))
+
+//[cf]
+//[of]:	- char
+	case nc char
+		equ source = node : long node
+		return new litteral long expression (bundle (cc), char type, value (source))
+
+//[cf]
+//[of]:	- wchar
+	case nc wchar
+		equ source = node : long node
+		return new litteral long expression (bundle (cc), wchar type, value (source))
+
+//[cf]
+//[of]:	- definition
+	case nc definition
+
+		equ source = node : definition node
+		def name = name (source)
+		def source arguments = arguments (source)
+		
+		def arguments = get list of expressions (cc, source arguments)
+		if is nil (arguments)
+			return nil
+		end
+
+		return build expression call (cc, source, name, arguments)
+		
+//[cf]
+//[of]:	- iterator
+	case nc iterator
+
+		equ source = node : iterator call node
+		
+		def source expression = expression (source)
+		if code (source expression) <> nc definition
+			return nil
+		end
+		def name = name (source expression : definition node)
+		def source arguments = arguments (source expression : definition node)
+		def source parameters = parameters (source)
+		def source block = block (source)
+
+		def arguments = get list of expressions (cc, source arguments)
+		if is nil (arguments)
+			return nil
+		end
+
+		// find the definition
+		def definition = find definition (cc, source expression, name, arguments)
+		if is nil (definition)
+			error (cc, source, error def not found, name, arguments)
+			return nil
+		end
+
+		// the definition must be an iterator
+		if opcode (definition) <> d iterator
+			error (cc, source, error not iterator, name)
+			return nil
+		end
+		equ iterator = definition : iterator
+		
+		// the iterator must be defined
+		if ~ define iterator (cc, iterator)
+			return nil
+		end
+
+		// ensure the block is not unexpected
+		def signature = yield signature (iterator)
+		if is nil (signature)
+			error (cc, source, error unexpected block, name)
+			return nil
+		end
+
+		// get parameters
+		def parameters = new collection of arguments (cc)
+		def size = size (signature)
+		if size>0
+			def i = 0
+			each (source parameters) ? p
+				equ source parameter = p : string node
+				def arg name = value (source parameter)
+
+				if i == size
+					error (cc, source, error too many vars)
+					return nil
+				elsif i < size
+					// the name of the argument must not exist
+					append (
+						parameters, 
+						new argument (
+							bundle (cc), 
+							arg name, 
+							type (signature, i), 
+							false,
+							module (cc),
+							source parameter))
+				end
+				++i
+			end
+			
+			if i < size
+				error (cc, source, error too few vars)
+				return nil
+			end
+		end
+
+		// get block
+		open scope (cc, current scope (cc))
+		// the block will be expanded later, so we can delay some
+		// verification such as loop test. That's why we consider we
+		// are in an equate
+		def in equate = current inside equate (cc)
+		current inside equate (cc) = true
+		add local definitions (cc, first (parameters))
+		def block = get block (cc, source block)
+		current inside equate (cc) = in equate
+		close scope (cc)
+		if is nil (block)
+			return nil
+		end
+
+		return build iterator call (
+			cc, 
+			source, 
+			name, 
+			arguments,
+			iterator,
+			parameters,
+			block)
+		
+//[cf]
+//[of]:	- yield
+	case nc yield
+
+		equ source = node : definition node
+		def name = name (source)
+		def source arguments = arguments (source)
+		
+		def arguments = get list of expressions (cc, source arguments)
+		if is nil (arguments)
+			return nil
+		end
+
+		if is nil (current iterator (cc))
+			error (cc, source, error invalid yield)
+			return nil
+		end
+	
+		def signature = new signature from (cc, arguments)
+		def current signature = yield signature (current iterator (cc))
+	
+		if not nil (current signature) 
+			signature = common (current signature, signature)
+			if is nil (signature)
+				error (cc, source, error yield signature)
+				return nil
+			end
+		end
+	
+		yield signature (current iterator (cc)) = signature
+	
+		return new yield expression (bundle (cc), arguments, current iterator (cc))
+
+//[cf]
+//[of]:	- function reference
+	case nc function reference
+
+		equ source = node : function reference node
+
+		// Get arguments
+		def returned arguments: [1] int
+		def source arguments = arguments (source)
+		def arguments = get arguments (cc, source arguments, returned arguments)
+		if is nil (arguments)
+			return nil
+		end
+		if returned arguments [] <> 0
+			error (cc, source, error no return arg in references)
+			return nil
+		end
+	
+		// Check arguments
+		def name = name (source)
+		if ~ check arguments (cc, source, name, arguments)
+			return nil
+		end
+		
+		// Search for a matching definition
+		def signature = new signature from (cc, arguments)
+		def definition = find definition (cc, name, signature)
+		if is nil (definition)
+			error (cc, source, error function not found, name)
+			return nil
+		end
+		
+		if opcode (definition) <> d function
+			error (cc, source, error no function, name)
+			return nil
+		end
+		
+		equ function = definition : function
+		
+		// if the returned type is not defined, the function must
+		// be defined in ordered to determine it, otherwise
+		// the declaration of the function is sufficient.
+		if is nil (type (function))
+
+			// still unset: the definition has failed
+			if ~ define function (cc, function)
+				return nil
+			end
+
+		end
+
+		// Create the function type
+		return new function expression (
+			bundle (cc), 
+			reference type (function), 
+			e function reference,
+			function)
+//[cf]
+//[of]:	- sizeof
+	case nc sizeof
+		equ source = node : size node
+		def type = get type (cc,  type (source))
+		if is nil (type)
+			return nil
+		end
+		
+		check size (cc, source, type)
+		return new litteral long expression (bundle (cc), dword type, size (type))
+
+//[cf]
+//[of]:	- initializer
+//[c]Initializer
+//[c]
+	case nc initializer
+	
+		return get initializer (cc, node : initializer node)
+
+//[cf]
+//[of]:	- cast
+	case nc cast
+
+		equ source = node : cast node
+
+		// Get expression and type
+		def source type = type (source)
+		def source expression = expression (source)
+		def e = get expression (cc, source expression)
+		def type = get registerable type (cc, source type)
+		if is nil (e) || is nil (type)
+			return nil
+		end
+
+		// cannot cast a void expression
+		if is void (type (e))
+			error (cc, source, error cast void)
+			return nil
+
+		elsif is litteral (e)
+				
+			// extend or truncate value according to the new type
+			def v = value (e: long expression)
+			switch code (type)
+			case t char
+				v = v:octet:int // char is signed
+			case t wchar
+				v = v:short:int // wchar is signed
+			case t octet
+				v = v:octet:int
+			case t byte
+				v = v & 0xFF
+			case t short
+				v = v:short:int
+			case t word
+				v = v & 0xFFFF
+			case t bool
+				if v <> 0
+					v = 1
+				end
+			end
+			
+			return new litteral long expression (bundle (cc), type, v)
+		
+		/*elsif is pointer (type (e)) && size (type) <> size (type (e))
+			error (cc, source, error cast pointer to different size)
+			return nil*/
+		
+		else
+			// save lvalue
+			def lvalue = lvalue (e)
+
+			// create the cast expression
+			e = new expression expression (
+				bundle (cc), 
+				type, 
+				e primitive cast, 
+				e)
+			
+			// lvalue only if pointer to a structure
+			if lvalue
+				def t = type (e)
+				if ~ is pointer (t) || ~ is structure (target type (t: pointer type))
+					lvalue = false
+				end
+			end
+
+			lvalue (e) = lvalue
+			
+			return e
+		end
+
+//[cf]
+//[of]:	- invoke function
+//[c]Invoke a function
+//[c]
+	case nc invoke
+		equ source = node : invoke node
+
+		def reference = get expression (cc, expression (source))
+		def arguments = get list of expressions (cc, arguments (source))
+		if is nil (reference) || is nil (arguments)
+			return nil
+		end
+
+		def type = type (reference)
+		if ~ is pointer (type) && ~ is func (target type (type: pointer type))
+			error (cc, source, error 1st not function)
+			return nil
+		end
+
+		def function type = target type (type: pointer type) : function type
+		def signature = signature (function type)
+		def returned type = returned type (function type)
+		if size (signature) <> size (arguments)
+			error (cc, source, error bad arg number)
+			return nil
+		end
+
+		def i = 0
+		each (first (arguments)) ? arg
+
+			if ~ match (type (arg), type (signature, i))
+				error (cc, source, error bad arg type, type (arg), type (signature, i))
+			end
+			++i
+		end
+	
+		// insert reference at the beginning of the list
+		append (reference, first (arguments))
+		
+		return new expression expression (bundle (cc), returned type, e primitive invoke, reference)
+
+//[cf]
+//[of]:	- cond
+//[c]Conditional operator (->)
+//[c]
+	case nc cond
+		equ source = node : cond node
+		def e1 = get condition (cc, condition (source))
+		def e2 = get expression (cc, yes value (source))
+		def e3 = get expression (cc, no value (source))
+		if is nil (e1) || is nil (e2) || is nil (e3)
+			return nil
+		end
+
+		def type = common (type (e2), type (e3))
+		if is nil (type)
+			error (cc, source, error incompatible types, type (e2), type (e3))
+			return nil
+		end
+
+		return new condition operator expression (
+					bundle (cc), type, e1, e2, e3)
+	
+//[cf]
+	else
+		return nil
+	end
+
+end
+//[c]
+//[c]Sub-functions:
+//[of]:get condition (cc, source)
+//[c]GET A CONDITION
+//[c]
+//[c]	Returns a nil object if an error occurs, in such a case a message
+//[c]	has been logged.
+//[c]
+func get condition (cc: compiler, source: node)
+
+	def condition = get expression (cc, source)
+	if is nil (condition)
+		return nil
+	end
+
+	if ~ is bool (type (condition))
+		error (cc, source, error invalid condition)
+		return nil
+	end
+
+	return condition
+
+end
+//[cf]
+//[of]:get block (cc, source)
+//[c]GET A BLOCK
+//[c]
+//[c]	Returns a nil object if an error occurs, in such a case a message
+//[c]	has been logged.
+//[c]
+func get block (cc: compiler, source: collection)
+
+	open scope (cc, current scope (cc))
+	def block = get list of expressions (cc, source)
+	close scope (cc)
+	return block
+
+end
+//[cf]
+//[of]:get initializer (cc)
+//[c]GET AN INITIALIZER
+//[c]
+//[c]Returns a nil object if an error occurs, in such a case a message
+//[c]has been logged.
+//[c]
+func get initializer (cc: compiler, source: initializer node)
+
+	def source type = type (source)
+	def type = get type (cc, source type)
+	if is nil (type)
+		return nil
+	end
+
+	def tt = check initializer type	(cc, source type, type)
+	if is nil (tt)
+		return nil
+	end
+
+	def source arguments = arguments (source)
+	def arguments = get list of expressions (cc, source arguments)
+	if is nil (arguments)
+		return nil
+	end
+
+	def e = check initializer (cc, source, first (arguments), tt)
+	if not nil (e)
+		error (cc, source, error too many arguments)
+		return nil
+	end
+
+	return new collection expression (
+		bundle (cc), 
+		type, 
+		e initializer, 
+		arguments)
+
+end
+//[c]
+//[c]Sub functions:
+//[of]:check initializer (cc, source, expression, type)
+//[c]Check initializer
+//[c]Ensure all arguments are valid
+//[c]
+func check initializer (
+		cc: compiler, 
+		source: node, 
+		expression: expression, 
+		type: type) : expression
+
+	def e = expression
+
+	if is struct (type)
+
+		equ t = type : structure type
+		
+		if not nil (parent (t))
+			e = check initializer (cc, source, e, parent (t))
+		end
+	
+		each (t) ? a
+
+			// too few arguments
+			if is nil (e)
+				error (cc, source, error too few arguments)
+				return nil
+			end
+			
+			e = check initializer (cc, source, e, storage type (a))
+			
+		end
+		
+	elsif is union (type)
+
+		// Only one argument expected for union
+
+		// check type of first element
+		equ t = type: structure type
+		if not nil (attributes (t))
+			e = check initializer (cc, source, e, storage type (attributes (t)))
+		end
+		
+	elsif is array (type)
+	
+		equ t = type: array type
+		def cell type = array type (t)
+		def cell size = 0
+		while not nil (e)
+			e = check initializer (cc, source, e, cell type)
+			++ cell size
+		end
+		
+		// compare size
+		def s = array size (t)
+		if (s <> 0) & (s <> cell size)
+			error (cc, source, error incompatible array size)
+			return nil
+		end
+
+	else
+	
+		if ~ match (type (e), type)
+			error (cc, source, error incompatible types, type (e), type)
+			return nil
+		end
+	
+		if ~ is constant (e) && not in equate (cc)
+			error (cc, source, error not constant)
+			return nil
+		end
+		
+		e = next (e)
+	end
+
+	return e
+
+end
+//[cf]
+//[of]:check initializer type (cc, source, type)
+//[c]Checks if the type is valid for an initializer
+//[c]
+//[c]The type must be either:
+//[c]- a pointer to a structure
+//[c]- a pointer to a union
+//[c]- a pointer to an array
+//[c]
+//[c]Returns nil if the type is invalid, the target type otherwise.
+//[c]
+func check initializer type (cc: compiler, source: node, type: type)
+
+	def ok = true
+	def tt: type
+	if is pointer (type)
+		tt = target type (type: pointer type)
+		ok = is struct (tt) | is union (tt) | is array (tt)
+	else
+		ok = false
+	end
+	if ~ ok
+		error (cc, source, error invalid initializer type)
+		return nil
+	end
+
+	return tt
+
+end
+//[cf]
+//[cf]
+//[of]:get list of expressions (cc, source)
+//[c]Returns a list of expressions
+//[c]
+//[c]	Returns a nil object if an error occurs, in such a case a message
+//[c]	has been logged.
+//[c]
+func get list of expressions (cc: compiler, source: collection)
+
+	def ok = true
+	def expressions = new collection of expressions (cc)
+
+	each (source) ? n
+
+		def e = get expression (cc, n : node)
+		if is nil (e)
+			ok = false
+		else
+			append (expressions, e)
+		end
+		
+	end
+	
+	return ok -> expressions, nil
+	
+end
+//[cf]
+//[cf]
+//[of]:get arguments
+//[c]Returns the list of arguments
+//[c]
+//[c]	Returns a nil object if an error occurs, in such a case a message
+//[c]	has been logged.
+//[c]	
+//[c]	A check of argument is also performed according to the name
+//[c]	(a special operator may required a restricted number of arguments).
+//[c]
+func get arguments (cc: compiler, source: collection, returned arguments: [] int)
+
+	returned arguments [] = 0
+	def ok = true
+	def arguments = new collection of arguments (cc)
+		
+	each (source) ? c
+		equ a = c : argument node
+		
+		def argument name = name (a)
+		def source type = type (a)
+		def is return = is return (a)
+		def argument type = get registerable type (cc, source type)
+		if not nil (argument type)
+			
+			def argument = 
+				new argument (
+					bundle (cc), 
+					argument name, 
+					argument type, 
+					is return,
+					module (cc),
+					a)
+	
+			append (arguments, argument)
+		
+			if is return
+	
+				// Check the type
+				if ~ is pointer (argument type) ||
+					~ is structure or array (target type (argument type: pointer type))
+					error (cc, source type, error must be a pointer to struct or array, argument name)
+					return nil
+				end
+	
+				returned arguments [] += 1
+			end
+
+		else
+			// remember that one error occured, but process
+			// next argument in order to report a maximum of errors
+			ok = false
+		end
+
+	end
+
+	return ok -> arguments, nil
+
+end
+//[cf]
+//[of]:get sequence of instructions
+//[c]Returns a sequence of instructions
+//[c]
+//[c]	Warning: nil means empty list
+//[c]
+func get sequence of instructions (cc: compiler, source: collection)
+//[c]
+//[c]Save the current block, and creates a new one
+//[c]
+	def previous block = current block (cc)
+	def block = new collection of expressions (cc)
+	current block (cc) = block
+//[c]
+//[c]Collect all expressions
+//[c]
+	def ok = true
+	each (source) ? i
+		equ source instruction = i : node
+		def e = get expression (cc, source instruction)
+		if not nil (e)
+			append (block, e)
+		else
+			// remember that an error occured, but process
+			// next expressions in order to report a maximum of errors
+			ok = false
+		end
+	end
+//[c]
+//[c]Retore the original block and returns
+//[c]
+	current block (cc) = previous block
+		
+	return ok -> block, nil
+	
+end
+//[cf]
+//[of]:get directives
+//[c]GET A SET OF DIRECTIVES
+//[c]
+func get directives (
+		cc: compiler, 
+		directives: set of directives, 
+		extension: collection of directives)
+
+	if is empty (extension)
+		return directives
+	end
+
+	def d = new set of directives (bundle (cc), directives)
+	each (extension) ? name, value
+		add (d, name, value)
+	end
+	return d
+
+end
+//[cf]
+//[of]:get constant char
+//[c]GET A CONSTANT CHAR FROM AN EXPRESSION
+//[c]
+func get constant char (cc: compiler, source: node, e: expression)
+
+	// the expression must evaluate to a char
+	if ~ is char (type (e))
+		error (cc, source, error not char)
+		return nul char
+	end
+
+	// the expression must be a litteral
+	if ~ is litteral (e)
+		error (cc, source, error not constant)
+		return nul char
+	end
+
+	return value (e: long expression) : char
+
+end
+//[cf]
+//[of]:get constant wchar
+//[c]GET A CONSTANT CHAR FROM AN EXPRESSION
+//[c]
+func get constant wchar (cc: compiler, source: node, e: expression)
+
+	// the expression must evaluate to a char
+	if ~ is wchar (type (e))
+		error (cc, source, error not wchar)
+		return nul wchar
+	end
+
+	// the expression must be a litteral
+	if ~ is litteral (e)
+		error (cc, source, error not constant)
+		return nul wchar
+	end
+
+	return value (e: long expression) : short
+
+end
+//[cf]
+//[of]:get constant integer
+//[c]GET A CONSTANT INTEGER FROM AN EXPRESSION
+//[c]
+func get constant integer (cc: compiler, source: node, e: expression)
+
+	// The expression must evaluate to a char
+	if ~ is integer (type (e))
+		error (cc, source, error not integer)
+		return 0
+	end
+
+	// The expression must be a litteral
+	if ~ is litteral (e)
+		error (cc, source, error not constant)
+		return 0
+	end
+
+	return value (e: long expression)
+
+end
+//[cf]
+//[of]:get constant integer
+//[c]GET A CONSTANT INTEGER
+//[c]
+func get constant integer (cc: compiler, source: node)
+
+	// Retrieve the expression
+	def e = get expression (cc, source)
+	if is nil (e)
+		return 0
+	end
+	
+	// Evaluate the expression
+	return get constant integer (cc, source, e)
+
+end
+//[cf]
+//[cf]
+//[of]:get types
+//[of]:get type
+//[c]GET A TYPE
+//[c]
+//[c]	Returns a nil object if an error occurs, in such a case a message
+//[c]	has been logged.
+//[c]
+func get type (cc: compiler, node: node) : type
+
+	def type : type
+
+	switch code (node)
+//[of]:	- id\: builtin, typedef, struct or enum
+//[c]
+	case nc id
+
+		equ source = node : string node
+		def id = value (source)
+		
+		type = find type (cc, id)
+		
+		if is nil (type)
+			error (cc, source, error undefined type, id)
+		elsif code (type) == t redirect
+			equ redirect = type : redirect type
+			type = define redirect (cc, redirect)
+			if is nil (type)
+				error (cc, source, error undefined type, id)
+			end
+		end
+
+//[cf]
+//[of]:	- pointer
+//[c]
+	case nc pointer
+
+		equ source = node : pointer node
+		def target node = target type (source)
+
+		def target type = get type (cc, target node)
+		if is nil (target type)
+			return nil
+		end
+
+		type = pointer (target type)
+		
+//[cf]
+//[of]:	- array
+//[c]
+	case nc array
+
+		equ source = node : array node
+		def source array size = array size (source)
+		def source array type = array type (source)
+
+		def array size: int
+		if not nil (source array size)
+			array size = get constant integer (cc, source array size)
+		else
+			array size = 0
+		end
+		
+		def array type = get type (cc, source array type)
+		if is nil (array type)
+			return nil
+		end
+
+		type = new array type (bundle (cc), array size, array type)
+
+//[cf]
+//[of]:	- function type
+//[c]
+	case nc function type
+
+		equ source = node : function type node
+		def source types = types (source)
+		def source returned type = returned type (source)
+
+		// get the list of arguments
+		def ok = true
+		def arguments = collection of arguments
+		each (source types) ? st
+			equ source type = st : node
+
+			def argument type = get registerable type (cc, source type)
+			if is nil (argument type) 
+				ok = false
+			else
+				def argument = 
+					new argument (
+						bundle (cc), 
+						empty string, 
+						argument type,
+						false,
+						module (cc),
+						source type)
+				append (arguments, argument)
+			end
+		end
+			
+		// get the return type
+		def returned type = 
+			get registerable type or void (cc, source returned type)
+
+		// one invalid type ?
+		if ~ ok || is nil (returned type)
+			return nil
+		end
+		
+		// Create the function type
+		def signature = new signature from (cc, arguments)
+		type = new function type (bundle (cc), signature, returned type)
+		type = pointer (type)
+
+//[cf]
+//[of]:	- anonymous enumeration
+//[c]
+	case nc enumeration definition
+
+		equ source = node : enumeration node
+		
+		// create the (incomplete) type
+		def enumeration = 
+			new enumeration type (
+				bundle (cc), 
+				current exposition (cc), 
+				module (cc), 
+				source)
+				
+		define enumeration (cc, enumeration)
+		
+		return enumeration
+	
+//[cf]
+//[of]:	- anonymous structure or union
+//[c]
+	case nc structure definition
+
+		equ source = node : structure node
+
+		// create the (incomplete) structure
+		def structure = 
+			new structure type (
+				bundle (cc), 
+				current exposition (cc), 
+				current directives (cc),
+				module (cc), 
+				source)
+				
+		define structure (cc, structure)
+		
+		return structure
+
+//[cf]
+	end
+
+	return type
+end
+//[cf]
+//[of]:get registerable type
+//[c]GET A REGISTERABLE TYPE
+//[c]
+//[c]Returns a nil object if an error occurs, in such a case a message
+//[c]has been logged.
+//[c]
+//[c]Like getType, but types that cannot be arguments raise an error.
+//[c]e.g. structures, arrays, ... (must be pointers)
+//[c]
+func get registerable type (cc: compiler, source: node)
+
+	return get type (cc, source)
+
+end
+//[cf]
+//[of]:get registerable type or void
+//[c]GET A REGISTERABLE TYPE OR VOID (for return types)
+//[c]
+//[c]same as getRegisterableType() but void is accepted
+//[c]
+func get registerable type or void (cc: compiler, source: node)
+
+	// use a flag to enable void ?
+	
+	return get registerable type (cc, source)
+
+end
+//[cf]
+//[cf]
+
+//[of]:miscellaneous utility functions
+//[of]:build iterator call
+//[c]
+func build iterator call (
+		cc: compiler, 
+		source: node,
+		name: string, 
+		arguments: collection of expressions,
+		iterator: iterator,
+		parameters: collection of arguments,
+		block: collection of expressions)
+
+	block (iterator) = first (block)
+	parameters (iterator) = parameters
+
+	set values of arguments (arguments (iterator), first (arguments))
+	def c = collection of expressions
+	c = expand expressions (cc, source, instructions (iterator), c)
+	
+	return new collection expression (
+		bundle(cc), 
+		void type,
+		e block,
+		c)
+
+end
+//[cf]
+//[of]:build expression call (name, arguments)
+//[c]
+func build expression call (
+		cc: compiler, 
+		source: node,
+		name: string, 
+		arguments: collection of expressions) : expression
+
+	// search for a matching definition
+	def definition = find definition (cc, source, name, arguments)
+	if is nil (definition)
+		error (cc, source, error def not found, name, arguments)
+		return nil
+	end
+
+	return build expression call (cc, source, definition, arguments)
+
+end
+//[cf]
+//[of]:build expression call (definition, arguments)
+//[c]
+func build expression call (
+		cc: compiler, 
+		source: node,
+		definition: definition, 
+		arguments: collection of expressions) : expression
+
+	def name = name (definition)
+	def type = type (definition)
+	def lvalue = lvalue (definition)
+	def e: expression
+	
+	switch opcode (definition)
+//[of]:	case d super
+//[c]
+	case d super
+
+		def arg1 = first (arguments)
+		def pointer = type (arg1) : pointer type
+		def target = target type (pointer)
+		if ~ is struct (target)
+
+			error (cc, source, error super no struct, target)
+			return nil
+
+		else
+
+			def t = target: structure type
+			if is nil (parent (t))
+				error (cc, source, error super no parent, t)
+				return nil
+			end
+		
+			def parent = pointer (parent (t))
+		
+			// create the cast expression
+			e = new expression expression (bundle (cc), parent, e primitive cast, arg1)
+			lvalue (e) = lvalue (arg1)
+			return e
+		
+		end
+
+//[cf]
+//[c]
+//[of]:	case d pointer at
+//[c]
+	case d pointer at
+
+		type = target type (type (first (arguments)):pointer type)
+		e = new definition expression (bundle (cc), definition, arguments)
+		lvalue (e) = is lvalue (type)
+		type (e) = effective type (type)
+		return e
+
+//[cf]
+//[of]:	case d array at
+//[c]
+	case d array at
+
+		type = type (first (arguments))
+		
+		def cell type = check array (cc, source, type)
+		if is nil (cell type)
+			return nil
+		end
+
+		e = new definition expression (bundle (cc), definition, arguments)
+		lvalue (e) = is lvalue (cell type)
+		type (e) = effective type (cell type)
+		return e
+
+//[cf]
+//[of]:	case d array add, d array sub
+//[c]
+	case d array add, d array sub, d array pre inc, d array pre dec, d array post inc, d array post dec
+		type = type (first (arguments))
+//[cf]
+//[of]:	case d array diff
+//[c]
+	case d array diff
+
+		def arg1 = first (arguments)
+		def arg2 = last (arguments)
+
+		// nil matches with a pointer to an array
+		if is nil type (type (arg1))
+			error (cc, source, error unknown size, type (arg1))
+			return nil
+		end
+		
+		def t1 = type (arg1)
+		def t2 = type (arg2)
+		if ~ equals (t2, t1) 
+			error (cc, source, error cant diff, t2, t1)
+		end
+
+//[cf]
+//[c]
+//[of]:	case d iterator
+//[c]
+	case d iterator
+		equ iterator = definition : iterator
+
+		if ~ define iterator (cc, iterator)
+			return nil
+		end
+		
+		if not nil (yield signature (iterator))
+			error (cc, source, error missing block)
+			return nil
+		end
+
+		def block = new collection of expressions (cc)
+		def parameters = new collection of arguments (bundle (cc))
+
+		return build iterator call (
+			cc, 
+			source, 
+			name (definition), 
+			arguments, 
+			iterator, 
+			parameters, 
+			block)
+
+//[cf]
+//[of]:	case d equate
+//[c]
+	case d equate
+		equ equate = definition : equate
+
+		if ~ define equate (cc, equate)
+			return nil
+		end
+		
+		set values of arguments (arguments (equate), first (arguments))
+		return expand expression (cc, source, value (equate))
+
+//[cf]
+//[of]:	case d function
+//[c]
+	case d function
+		equ function = definition : function
+		
+		// if the returned type is not defined, the function must
+		// be defined in ordered to determine it, otherwise
+		// the declaration of the function is sufficient.
+		if is nil (type)
+
+			// still unset: the definition has failed
+			if ~ define function (cc, function)
+				return nil
+			end
+
+			// reread type
+			type = type (function)
+
+		end
+
+//[cf]
+//[of]:	case d variable
+//[c]
+	case d variable
+		equ variable = definition : variable
+		
+		if ~ define variable (cc, variable)
+			return nil
+		end
+
+		// reread type
+		type = type (definition)
+		lvalue = lvalue (definition)
+	
+//[cf]
+//[c]
+//[of]:	case d extension
+//[c]
+	case d extension
+		equ extension = definition : extension
+
+		// 1. Create the variable
+
+		// Get the type
+		type = nil: type
+		each (arguments (extension)) ? a
+			if is return (a)
+				type = target type (type (a): pointer type)
+			end
+		end
+		
+		// Create a local variable
+		// Since the code generator appends a counter to every local
+		// variables, the name ('t') does not require to be unique.
+		def v = new variable (
+			bundle (cc), 
+			"t", 
+			type, 
+			current directives (cc),
+			module (cc),
+			source)
+		
+		// Add a 'define variable' statement in the current block
+		def variable definition = 
+			new variable expression (
+				bundle (cc), 
+				void type, 
+				e define variable, 
+				v)
+		def block = current block (cc)
+		if is nil (block)
+			// no block: add a global variable
+			add (cc, variable definition)
+		else
+			// add a local variable
+			append (block, variable definition)
+		end
+
+		// Create the expression that evaluate to the variable
+		def v e = new definition expression (bundle (cc), v, empty collection : collection of expressions)
+
+		// 2. Create the call with the added variable
+
+		def all arguments := collection of expressions
+		def a = first (arguments)
+		def next = nil : expression
+		if not nil (a)
+			next = next sibling (a): expression
+		end
+		def b = arguments (extension)
+		while not nil (b)
+			if is return (b)
+				append (all arguments, v e)
+			else
+				append (all arguments, a)
+				a = next
+				if not nil (a)
+					next = next sibling (a): expression
+				end
+			end
+			b = next sibling (b): argument
+		end
+			
+		def sub expression = build expression call (cc, source, definition (extension), all arguments)
+		if is nil (sub expression)
+			return nil
+		end
+		
+		// 3. Create expression (f(..., var), var)
+
+		def sequence := collection of expressions
+		append (sequence, sub expression)
+		append (sequence, new definition expression (bundle (cc), v, empty collection : collection of expressions))
+		return new sequence expression (bundle (cc), sequence)
+
+//[cf]
+//[c]
+	end	
+
+	return build definition expression (cc, source, definition, arguments, type, lvalue)
+
+end
+//[cf]
+
+//[of]:expand expressions (source, e, collection of expressions)
+//[c]Expand a list of expressions
+//[c]
+func expand expressions (
+		cc: compiler, 
+		source: node,
+		s: expression, 
+		block: collection of expressions)
+
+	initialize (block)
+	each (s) ? e
+		append (block, expand expression (cc, source, e))
+	end
+
+	return block
+
+end
+//[cf]
+//[of]:expand expression (source, e)
+//[c]Expand an expression (clone with some replacements)
+//[c]
+//[of]:	expand variable (bundle, old variable)
+//[c]
+func expand variable (cc: compiler, source: node, old variable: variable) : variable
+
+	def new variable = new variable (bundle (cc), old variable, false)
+		
+	def initial value = initial value (old variable)
+	if not nil (initial value)
+		initial value = expand expression (cc, source, initial value)
+	end
+	initial value (new variable) = initial value
+	defined (new variable) = defined (old variable)
+
+	def p = proxy (old variable)
+	if not nil (p)
+		p = expand expression (cc, source, p)
+	end
+	proxy (new variable) = p
+
+	def r = reference (old variable)
+	if not nil (r)
+		r = expand expression (cc, source, r)
+	end
+	reference (new variable) = r
+
+	redirect (old variable) = new variable
+	return new variable
+
+end
+//[cf]
+//[c]
+public func expand expression (cc: compiler, source: node, s: expression): expression
+
+	def ce: local collection of expressions
+	
+	switch opcode (s)
+	
+	case e litteral integer
+		def t = type (s)
+		def v = long value (s)
+		return new litteral long expression (bundle (cc), t, v)
+		
+	case e litteral string
+		def t = type (s)
+		def v = string value (s)
+		return new litteral string expression (bundle (cc), t, v)
+		
+	case e function reference
+		equ f = value (s: function expression)
+		return new function expression (
+			bundle (cc), 
+			reference type (f), 
+			e function reference,
+			f)
+		
+	case e definition
+		equ e = s: definition expression
+		def d = definition (e)
+		
+		// special case: some argument: must be replaced
+		if opcode (d) == d argument && not nil (substitute (d: argument))
+			return expand expression (cc, source, substitute (d: argument))
+		// special case: some variable: must be replaced
+		elsif opcode (d) == d variable && not nil (redirect (d: variable))
+			d = redirect (d: variable)
+		end
+
+		def a = expand expressions (cc, source, arguments (e), ce)
+		return build definition expression (cc, source, d, a, type (e), lvalue (e))
+		
+	case e initializer
+		equ e = s: collection expression
+		def a = expand expressions (cc, source, value (e), ce)
+		check initializer (cc, source, first (a), target type (type (e): pointer type))
+		return new collection expression (bundle (cc), type (e), e initializer, a)
+
+	case e define variable
+		equ e = s: variable expression
+		def old variable = value (e)
+		
+		def new variable = expand variable (cc, source, old variable)
+		return new variable expression (
+			bundle (cc), 
+			void type, 
+			e define variable, 
+			new variable)
+	
+	case e primitive return
+		equ e = s: expression expression
+		def value = value (e)
+		if not nil (value)
+			value = expand expression (cc, source, value)
+		end
+		check return (cc, source, value)
+		return new expression expression (bundle (cc), void type, e primitive return, value)
+	
+	case e primitive while
+		equ e = s: loop expression
+		def c = expand expression (cc, source, condition (e))
+		++ (current loop level (cc))
+		def b = expand expressions (cc, source, block (e), ce)
+		-- (current loop level (cc))
+		return new loop expression (bundle (cc), c, b)
+	
+	case e primitive repeat
+		equ e = s: rept expression
+		++ (current loop level (cc))
+		def b = expand expressions (cc, source, block (e), ce)
+		-- (current loop level (cc))
+		return new repeat expression (bundle (cc), b)
+		
+	case e primitive switch
+		equ e = s: aswitch expression
+
+		def exp = expand expression (cc, source, expression (e))
+		def rules : local collection
+		initialize (rules)
+		each rule (e) ? i
+			def c = constants (i)
+			def b = expand expressions (cc, source, block (i), ce)
+			append (rules, new switch item (bundle (cc), c, b))
+		end
+		
+		return new switch expression (bundle (cc), exp, rules)
+	
+	case e primitive if
+		equ e = s : condition expression
+
+		def rules : local collection
+		initialize (rules)
+		each condition (e) ? rule
+			def c = condition (rule)
+			if not nil (c)
+				c = expand expression (cc, source, c)
+			end
+			def b = expand expressions (cc, source, block (rule), ce)
+			append (rules, new condition (bundle (cc), c, b))
+		end
+		
+		return new condition expression (bundle (cc), first (rules): condition item)
+	
+	case e primitive cond
+		equ e = s: condition operator expression
+		def c = expand expression (cc, source, condition (e))
+		def t = expand expression (cc, source, then expression (e))
+		def o = expand expression (cc, source, otherwise expression (e))
+		return new condition operator expression (bundle (cc), type (e), c, t, o)
+		
+	case e primitive cast
+		equ e = s: expression expression
+		def v = expand expression (cc, source, value (e))
+		def exp = new expression expression (bundle (cc), type (e), e primitive cast, v)
+		lvalue (exp) = lvalue (e)
+		return exp
+	
+	case e primitive invoke
+		equ e = s: expression expression
+		def a = expand expressions (cc, source, value (e), ce)
+		return new expression expression (bundle (cc), type (e), e primitive invoke, first(a))
+	
+	case e primitive yield
+		equ e = s: yield expression
+		def iterator = iterator (e)
+		
+		if not nil (parameters (iterator))
+			set values of arguments (first (parameters (iterator)), arguments (e))
+			def b = expand expressions (cc, source, block (iterator), ce)
+			return new collection expression (bundle (cc), type (e), e block, b)
+		else
+			def a = expand expressions (cc, source, arguments (e), ce)
+			return new yield expression (bundle (cc), a, iterator (e))
+		end
+	
+	case e block
+		equ e = s: collection expression
+		def b = expand expressions (cc, source, value (e), ce)
+		return new collection expression (bundle (cc), type (e), e block, b)
+
+	case e sequence
+		equ e = s: sequence expression
+		def b = expand expressions (cc, source, sequence (e), ce)
+		return new sequence expression (bundle (cc), b)
+				
+	case e ignore
+		return new ignore expression (bundle (cc))
+	else
+		// e define function
+		return nil
+	end
+
+end
+//[cf]
+//[of]:build definition expression
+//[c]
+func build definition expression (
+		cc: compiler, 
+		source: node,
+		definition: definition,
+		arguments: collection of expressions,
+		type: type,
+		lvalue: bool) : expression
+
+	def arg1 = first (arguments)
+	def arg2 = last (arguments)
+
+	switch opcode (definition)
+//[of]:	case d break
+//[c]
+	case d break
+
+		if current loop level (cc) == 0 && not in equate (cc)
+			error (cc, source, error invalid break)
+		end
+
+//[cf]
+//[of]:	case d continue
+//[c]
+	case d continue
+
+		if  current loop level (cc) == 0 && not in equate (cc)
+			error (cc, source, error invalid continue)
+		end
+
+//[cf]
+//[c]
+//[of]:	case d pointer assign
+//[c]
+	case d pointer assign
+		check assign (cc, source, arg1, arg2)		
+		check lvalue (cc, source, arg1)
+//[cf]
+//[of]:	case d array add, d array sub
+//[c]
+	case d array add, d array sub
+
+		def cell type = check array (cc, source, type)
+		if is nil (cell type)
+			return nil
+		end
+
+		if are litterals (arg1, arg2)
+			def v = long value (arg1)
+			def s = size (cell type) * long value (arg2)
+			if opcode (definition) == d array add
+				v += s
+			else
+				v -= s
+			end
+			return new litteral long expression (bundle (cc), type, v)
+		end
+
+//[cf]
+//[of]:	case d array pre inc, d array pre dec,
+//[c]
+	case d array pre inc, d array pre dec,
+		d array post inc, d array post dec
+
+		check lvalue (cc, source, arg1)
+
+		if is nil (check array (cc, source, type))
+			return nil
+		end
+
+//[cf]
+//[c]
+//[of]:	assign
+//[c]check l-value
+//[c]
+	case d assign
+		check assign (cc, source, arg1, arg2)		
+		check lvalue (cc, source, arg1)
+//[cf]
+//[of]:	operators
+//[c]check l-value
+//[c]
+	case d assign add,
+		d assign sub,
+		d assign mul,
+		d assign div,
+		d assign mod,
+		d assign shl,
+		d assign shr,
+		d assign and,
+		d assign or,
+		d assign xor,
+		d assign not,
+		d assign neg,
+	
+		d pre inc,
+		d pre dec,
+		d post inc,
+		d post dec,
+	
+		d array assign add,
+		d array assign sub
+
+		check lvalue (cc, source, arg1)
+//[cf]
+//[of]:	comparators
+//[c]Comparisons
+//[c]- check for signed/unsigned
+//[c]- evaluate if comparison between litterals
+//[c]
+	case d eq,
+		d ne,
+		d le,
+		d lt,
+		d ge,
+		d gt,
+		d bool eq,	// check sign is useless with bool, ... bah ...
+		d bool ne
+		
+		def t1 = type (arg1)
+		def t2 = type (arg2)
+		if is signed (t1) <> is signed (t2) &&
+			~ is constant integer (arg1) &&
+			~ is constant integer (arg2)
+			error (cc, source, error signed mismatch, t1, t2)
+		end
+
+		if are litterals (arg1, arg2)
+			def v1 = long value (arg1) 
+			def v2 = long value (arg2)
+			def signed = is signed (t1)
+			def opcode = opcode (definition)
+			def v: bool
+			if opcode == d eq || opcode == d bool eq
+				v =  v1 == v2
+			elsif opcode == d ne || opcode == d bool ne
+				v =  v1 <> v2
+			elsif signed
+				if opcode == d le
+					v = v1 <= v2
+				elsif opcode == d lt
+					v = v1 < v2
+				elsif opcode == d ge
+					v = v1 >= v2
+				elsif opcode == d gt
+					v = v1 > v2
+				end
+			else
+				if opcode == d le
+					v = unsigned (v1) <= unsigned (v2)
+				elsif opcode == d lt
+					v = unsigned (v1) < unsigned (v2)
+				elsif opcode == d ge
+					v = unsigned (v1) >= unsigned (v2)
+				elsif opcode == d gt
+					v = unsigned (v1) > unsigned (v2)
+				end
+			end
+			
+			return new bool expression (bundle (cc), v)
+		end
+//[cf]
+//[c]
+//[c]	attempt to evaluate litterals:
+//[c]	
+//[of]:	case d nil
+//[c]
+	case d nil
+		return new nil expression (bundle (cc))
+//[cf]
+//[of]:	case d true
+//[c]
+	case d true
+		return new true expression (bundle (cc))
+//[cf]
+//[of]:	case d false
+//[c]
+	case d false
+		return new false expression (bundle (cc))
+//[cf]
+//[of]:	case d enumitem
+//[c]
+	case d enumitem
+
+		// an enum item is always a litteral
+		equ enumitem = definition:enumeration item
+		def t = type (definition)
+		def v = value (enumitem)
+		return new litteral long expression (bundle (cc), t, v)
+
+//[cf]
+//[c]
+//[of]:	case d bool andand
+//[c]
+	case d bool andand
+
+		if is litteral (arg1)
+			if is true (arg1)
+				return expand expression (cc, source, arg2)
+			else
+				return new false expression (bundle (cc))
+			end
+		elsif is litteral (arg2) && is true (arg2)
+			return expand expression (cc, source, arg1)
+		end
+
+//[cf]
+//[of]:	case d bool oror
+//[c]
+	case d bool oror
+
+		if is litteral (arg1)
+			if is true (arg1)
+				return new true expression (bundle (cc))
+			else
+				return expand expression (cc, source, arg2)
+			end
+		elsif is litteral (arg2) && is false (arg2)
+			return expand expression (cc, source, arg1)
+		end
+
+//[cf]
+//[of]:	case d add
+//[c]
+	case d add
+
+		if are litterals (arg1, arg2)
+			def t = common type (arg1, arg2)
+			def v = long value (arg1) + long value (arg2)
+			return new litteral long expression (bundle (cc), t, v)
+		end
+
+//[cf]
+//[of]:	case d sub
+//[c]
+	case d sub
+
+		if are litterals (arg1, arg2)
+			def t = common type (arg1, arg2)
+			def v = long value (arg1) - long value (arg2)
+			return new litteral long expression (bundle (cc), t, v)
+		end
+
+//[cf]
+//[of]:	case d pos
+//[c]
+	case d pos
+
+		// identity but create a new expression since an
+		// expression belongs to only one collection.
+		if is litteral (arg1)
+			def t = type (arg1)
+			def v = long value (arg1)
+			return new litteral long expression (bundle (cc), t, v)
+		end
+
+//[cf]
+//[of]:	case d neg
+//[c]
+	case d neg
+
+		if is litteral (arg1)
+			def t = type (arg1)
+			def v = - long value (arg1)
+			return new litteral long expression (bundle (cc), t, v)
+		end
+
+//[cf]
+//[of]:	case d mul
+//[c]
+	case d mul
+
+		if are litterals (arg1, arg2)
+			def t = common type (arg1, arg2)
+			def v: dword
+			if is signed (t)
+				v = long value (arg1) * long value (arg2)
+			else
+				v = unsigned long value (arg1) * unsigned long value (arg2)
+			end
+				
+			return new litteral long expression (bundle (cc), t, v)
+		end
+
+//[cf]
+//[of]:	case d div
+//[c]
+	case d div
+
+		if are litterals (arg1, arg2)
+			def t = common type (arg1, arg2)
+			def i1 = long value (arg1)
+			def i2 = long value (arg2)
+			if i2==0
+				error (cc, source, error divide by zero)
+				return nil
+			end
+			def v: dword
+			if is signed (t)
+				v =  i1 / i2
+			else
+				v = unsigned (i1) / unsigned (i2)
+			end
+
+			return new litteral long expression (bundle (cc), t, v)
+		end
+
+//[cf]
+//[of]:	case d mod
+//[c]
+	case d mod
+
+		if are litterals (arg1, arg2)
+			def t = common type (arg1, arg2)
+			def i1 = long value (arg1)
+			def i2 = long value (arg2)
+			if i2==0
+				error (cc, source, error divide by zero)
+				return nil
+			end
+			def v: dword
+			if is signed (t)
+				v =  i1 % i2
+			else
+				v = unsigned (i1) % unsigned (i2)
+			end
+
+			return new litteral long expression (bundle (cc), t, v)
+		end
+
+//[cf]
+//[of]:	case d shl
+//[c]
+	case d shl
+
+		if are litterals (arg1, arg2)
+			equ t = type (arg1)
+			def v = long value (arg1) << long value (arg2)
+			return new litteral long expression (bundle (cc), t, v)
+		end
+
+//[cf]
+//[of]:	case d shr
+//[c]
+	case d shr
+
+		if are litterals (arg1, arg2)
+			equ t = type (arg1)
+			def i1 = long value (arg1)
+			def i2 = long value (arg2)
+			def v: dword
+			if is signed (t)
+				v =  i1 >> i2
+			else
+				v = unsigned (i1) >> unsigned (i2)
+			end
+
+			return new litteral long expression (bundle (cc), t, v)
+		end
+
+//[cf]
+//[of]:	case d and, d bool and
+//[c]
+	case d and, d bool and
+
+		if are litterals (arg1, arg2)
+			def t = common type (arg1, arg2)
+			def v = long value (arg1) & long value (arg2)
+			return new litteral long expression (bundle (cc), t, v)
+		end
+
+//[cf]
+//[of]:	case d or, d bool or
+//[c]
+	case d or, d bool or
+
+		if are litterals (arg1, arg2)
+			def t = common type (arg1, arg2)
+			def v = long value (arg1) | long value (arg2)
+			return new litteral long expression (bundle (cc), t, v)
+		end
+
+//[cf]
+//[of]:	case d xor, d bool xor
+//[c]
+	case d xor, d bool xor
+
+		if are litterals (arg1, arg2)
+			def t = common type (arg1, arg2)
+			def v = long value (arg1) ^ long value (arg2)
+			return new litteral long expression (bundle (cc), t, v)
+		end
+
+//[cf]
+//[of]:	case d not
+//[c]
+	case d not
+		if is litteral (arg1)
+			def t = type (arg1)
+			def v = ~ long value (arg1)
+			return new litteral long expression (bundle (cc), t, v)
+		end
+
+//[cf]
+//[of]:	case d bool not
+//[c]
+	case d bool not
+
+		if is litteral (arg1)
+			def t = type (arg1)
+			def v = 1 - long value (arg1)
+			return new litteral long expression (bundle (cc), t, v)
+		end
+
+//[cf]
+//[c]
+	end	
+
+	return new definition expression (
+		bundle (cc), 
+		definition, 
+		arguments, 
+		type, 
+		lvalue)
+
+end
+//[cf]
+
+//[of]:within equate
+//[c]Set the current function
+//[c]
+equ within equate (cc: compiler, global: bool)
+
+	// Save current function
+	def previous function = current function (cc)
+	def previous found type = current found type (cc)
+	def previous scope = current scope (cc)
+	def previous inside equate = current inside equate (cc)
+
+	current function (cc) = nil
+	current found type (cc) = nil
+	current inside equate (cc) = true
+
+	open scope (cc, global -> global scope (cc), current scope (cc))
+
+	// Perform task
+	yield	
+	
+	close scope (cc)
+
+	// Restore function
+	current function (cc) = previous function
+	current found type (cc) = previous found type
+	current scope (cc) = previous scope
+	current inside equate (cc) = previous inside equate
+
+end
+//[cf]
+//[of]:with current function
+//[c]Set the current function
+//[c]
+equ with current function (cc: compiler, f: function)
+
+	// Save current function
+	def previous function = current function (cc)
+	def previous found type = current found type (cc)
+	def previous scope = current scope (cc)
+	def previous inside equate = current inside equate (cc)
+
+	current function (cc) = f
+	current found type (cc) = nil
+	current inside equate (cc) = false
+
+	open scope (cc, global scope (cc))
+
+	// Perform task
+	yield	
+	
+	close scope (cc)
+
+	// Restore function
+	current function (cc) = previous function
+	current found type (cc) = previous found type
+	current scope (cc) = previous scope
+	current inside equate (cc) = previous inside equate
+
+end
+//[cf]
+//[of]:with current iterator
+//[c]Set the current iterator
+//[c]
+equ with current iterator (cc: compiler, i: iterator)
+
+	// Save current iterator
+	def previous iterator = current iterator (cc)
+	current iterator (cc) = i
+
+	// Perform task
+	yield	
+	
+	// Restore iterator
+	current iterator (cc) = previous iterator
+
+end
+//[cf]
+//[of]:with exposition
+//[c]Set the current function
+//[c]
+equ with exposition (cc: compiler, expose: bool)
+
+	def previous exposition = current exposition (cc)
+	current exposition (cc) = expose
+	yield	
+	current exposition (cc) = previous exposition
+
+end
+//[cf]
+//[of]:with directives
+//[c]Set the current directives
+//[c]
+equ with directives (cc: compiler, directives: set of directives)
+
+	def previous directives = current directives (cc)
+	current directives (cc) = directives
+	yield	
+	current directives (cc) = previous directives
+
+end
+//[cf]
+
+//[of]:new collection of arguments
+func new collection of arguments (cc: compiler)
+
+	def c = allocate (
+		bundle (cc), 
+		sizeof local collection of arguments) : collection of arguments
+	initialize (c)
+	return c
+
+end
+//[cf]
+//[of]:new collection of expressions
+func new collection of expressions (cc: compiler)
+
+	def c = allocate (
+		bundle (cc), 
+		sizeof local collection of expressions) : collection of expressions
+	initialize (c)
+	return c
+
+end
+//[cf]
+//[of]:new signature from (arguments)
+//[c]Create a new signature from a list of arguments
+//[c]
+func new signature from (cc: compiler, arguments: collection of arguments)
+
+	def size = size (arguments)
+	def signature = new signature (bundle (cc), size)
+	
+	def i = 0
+	each (arguments) ? a
+		set type (signature, i, type (a))
+		++i
+	end
+		
+	return signature
+
+end
+//[cf]
+//[of]:new signature from (expressions)
+//[c]Create a new signature from a list of expression
+//[c]
+func new signature from (cc: compiler, arguments: collection of expressions)
+
+	def size = size (arguments)
+	def signature =  new signature (bundle (cc), size)
+	
+	def i = 0
+	each (arguments) ? e
+		set type (signature, i, type (e))
+		++i
+	end
+
+	return signature
+
+end
+//[cf]
+
+//[of]:add (expression)
+//[c]Add a program element to the module
+//[c]
+func add (cc: compiler, e: expression)
+	add (module (cc), e)
+end
+//[cf]
+
+//[of]:open scope
+//[c]Create a new scope
+//[c]
+func open scope (cc: compiler, parent scope: scope)
+	current scope (cc) = new scope (parent scope)
+end
+//[cf]
+//[of]:close scope
+//[c]Close a scope
+//[c]
+func close scope (cc: compiler)
+
+	def scope = current scope (cc)
+	
+	// remove the scope from the stack of scopes
+	current scope (cc) = next (scope)
+
+	// delete scope
+	next (scope) = nil
+	delete (scope)
+
+end
+//[cf]
+//[cf]
+//[of]:definition methods
+//[of]:add definition
+//[c]Add a local or global definition
+//[c]
+func add definition (cc: compiler, definition: definition, expose: bool, local: bool)
+	
+	if local
+		return add local definition (cc, definition)
+	else
+		return add global definition (cc, definition, expose)
+	end
+	
+end
+//[cf]
+//[of]:add global definition
+//[c]Add a global definition
+//[c]
+//[c]	A global definition does always depend on the  current scope. 
+//[c]	It can depends on the nature of a definition:
+//[c]	- a structure attribute is always global even in anoymous
+//[c]		structure defined inside a function. Actually, an instance
+//[c]		of such a structure could be returned: the attributes must be
+//[c]		accessibles from the 
+//[c]	- idem for enum items for same reasons
+//[c]	- a function/equate is always global
+//[c]	- a variable depends on current scope or from the caller
+//[c]		(get program element vs get expression)
+//[c]
+//[c]	The add of the definition to the list of exports does not only depends
+//[c]	on the 'public' flag: public definitions from a private import must not
+//[c]	be added to the list.
+//[c]
+func add global definition (cc: compiler, definition: definition, expose: bool)
+
+	def name = name (definition)
+	def signature = signature (definition)
+	def previous = find definition (cc, name, signature)
+	if not nil (previous)
+		error already defined (cc, name, line (definition), previous)
+		return false
+	end
+
+	add (global scope (cc), definition)
+
+	if expose
+		add (module (cc), definition)
+	end
+	
+	return true
+	
+end
+//[cf]
+//[of]:add local definition
+//[c]Add a definition in the current scope
+//[c]
+func add local definition (cc: compiler, definition: definition)
+
+	def name = name (definition)
+	def signature = signature (definition)
+	def previous = find definition (cc, name, signature)
+	if not nil (previous)
+		error already defined (cc, name, line (definition), previous)
+		return false
+	end
+
+	add (current scope (cc), definition)
+	return true
+
+end
+//[cf]
+//[of]:add local definitions
+//[c]Add one definition for each argument of the list
+//[c]
+func add local definitions (cc: compiler, arguments: argument)
+
+	def ok = true
+	each (arguments) ? a
+		ok &= add local definition (cc, a)
+	end
+	return ok
+
+end
+//[cf]
+
+//[of]:find definition (name, signature)
+func find definition (cc: compiler, name: string, signature: signature)
+
+	each scope (current scope (cc)) ? scope
+		def definition = find definition (definitions (scope), name, signature)
+		if not nil (definition)
+			return definition
+		end
+	end
+	return nil
+
+end
+//[cf]
+//[of]:find definition (name, arguments)
+//[c]Find the best definition
+//[c]
+func find definition (
+		cc: compiler, 
+		source: node,
+		name: string, 
+		arguments: collection of expressions)
+
+	def signature: local signature
+	size (signature) = size (arguments)
+	
+	def best = nil:definition
+	
+	// enumerate all definitions that have the same name and the
+	// same number of arguments
+	each scope (current scope (cc)) ? scope
+		each definition (definitions (scope), name, signature) ? definition
+
+			// is this definition a good candidate ?
+			if match (arguments, definition)
+	
+				// 1. it is the first: ok
+				// 2. the new signature matches with the old one: replace
+				// 3. the old signature matches with the new one: keep
+				// 4. not comparable: ambigous
+				if is nil (best) || match(definition, best)
+					best = definition
+				elsif ~ match (best, definition)
+					error (cc, source, error ambigous, name, arguments)
+				end
+			
+			end
+	
+		end
+	end
+	
+	return best
+
+end
+//[cf]
+//[cf]
+//[of]:type methods
+//[of]:add global type
+func add global type (cc: compiler, type: named type, expose: bool)
+
+	def name = name (type)
+	def previous = find type (cc, name)
+	if not nil (previous)
+		error already defined (cc, name, line (type), previous)
+		return false
+	end
+
+	add (global scope (cc), name, type)
+
+	if expose
+		add (module (cc), type)
+	end
+
+	return true
+
+end
+//[cf]
+//[of]:add local type
+func add local type (cc: compiler, type: named type)
+
+	def name = name (type)
+	def previous = find type (cc, name)
+	if not nil (previous)
+		error already defined (cc, name, line (type), previous)
+		return false
+	end
+	
+	add (current scope (cc), name, type)
+	return true
+
+end
+//[cf]
+
+//[of]:find type
+func find type (cc: compiler, name: string)
+
+	each scope (current scope (cc)) ? scope
+		def type = value (types (scope), name)
+		if not nil (type)
+			return type
+		end
+	end
+	return nil
+
+end
+//[cf]
+//[cf]
+//[of]:simple verifications
+//[of]:check size
+//[c]Log an error is the size of the type is unknown
+//[c]
+func check size (cc: compiler, source: node, type: type)
+
+	// check that the type is defined
+	if is size unknown (type)
+		error (cc, source, error type undefined, type)
+		return false
+	end
+
+	return true
+
+end
+//[cf]
+//[of]:check array
+//[c]Check that the array is valid
+//[c]
+func check array (cc: compiler, source: node, type: type)
+
+	// nil matches with a pointer to an array
+	if is nil type (type)
+		error (cc, source, error unknown size, type)
+		return nil
+	end
+
+	def array = target type (type:pointer type)
+	def cell type = array type (array: array type)
+	if is size unknown (cell type)
+		error (cc, source, error unknown size, cell type)
+		return nil
+	end
+
+	return cell type
+
+end
+//[cf]
+//[of]:check arguments
+//[c]Check if arguments are valid for special operators
+//[c]
+func check arguments (
+		cc: compiler, 
+		source: node,
+		name: string,
+		arguments : collection of arguments)
+	
+	// Special handling for operators
+	if name[0] == $@
+
+		def p = find operator (name)
+		if not nil (p)
+
+			def size = size (arguments)
+
+			// enough arguments ?
+			if size < min arg (p)
+				error(cc, source, error too few args, name)
+				return false
+			end
+			
+			// not too many arguments ?
+			if max arg (p) <> 0 && size > max arg (p)
+				error (cc, source, error too many args, name)
+				return false
+			end
+
+		else
+
+			error (cc, source, error unknown operator, name)
+			return false
+		
+		end
+	end
+
+	return true
+
+end
+//[cf]
+//[of]:check return
+//[c]Checks the return statement
+//[c]
+func check return (cc: compiler, source: node, value: expression)
+
+	if is in equate (cc)
+		return
+	end
+
+	if is nil (current function (cc))
+		error (cc, source, error bad return)
+		return
+	end
+
+	def expected type = type (current function (cc))
+	def returned type : type
+	if not nil (value) 
+		returned type = type (value)
+		if not nil (expected type)
+
+			// attempt to return something from a procedure
+			if is void (expected type)
+				error (cc, source, error return value)
+				return
+			end
+	
+			// attempt to return something with invalid type
+			if ~ match (returned type, expected type)
+				error (cc, source, error bad return type, returned type, expected type)
+				return
+			end
+		end
+	else
+		returned type = void type
+
+		// test if the function must return a value
+		if not nil (expected type)  && ~ is void (expected type)
+			error (cc, source, error must return value)
+			return
+		end
+	end
+	
+	// Compare with expected type (if any)
+	if is nil (expected type)
+		def t = current found type (cc)
+		if not nil (t)
+			t = common (t, returned type)
+		else
+			t = returned type
+		end
+		if is nil (t)
+			error (cc, source, error incompatible ret)
+		else
+			current found type (cc) = t
+		end
+	end
+
+end
+//[cf]
+
+//[of]:is variable
+//[c]Returns true if the expression is a variable
+//[c]
+func is variable (e: expression)
+
+	return (
+		opcode (e) == e definition && 
+		opcode (definition (e: definition expression)) == d variable)
+
+end
+//[cf]
+//[of]:is constant
+func is constant (expression: expression)
+
+	def e = expression
+
+	// indirection are accepted
+	if is reference (e)
+		e = reference (definition (e: definition expression): variable)
+	end
+
+	// Only litterals and initializers are accepted
+	// Global variable with storage type to struct or array are also 
+	// accepted
+	// ## Since we can't guess if a variable is global or local
+	// ## we have to support both (it means constant will
+	// ## not be really constant in a function scope)
+	if is variable (e)
+		
+		def v = definition (e: definition expression): variable
+		def t = storage type (v)
+		if is struct (t) | is array (t)
+			return true
+		end
+	
+	end
+	
+	// only litterals and initializers are accepted
+	return (
+		is litteral (e) ||
+		is litteral string (e) ||
+		is function reference (e) ||
+		is initializer (e) )
+
+end
+//[cf]
+
+//[of]:check assign
+//[c]Test if the src expression can be assign to dst
+//[c]
+public func check assign (cc: compiler, source: node, dst: expression, src: expression)
+
+	def left type = type (dst)
+	def right type = type (src)
+	if ~ match (right type, left type)
+		error (cc, source, error cant assign, right type, left type)
+	end
+
+end
+//[cf]
+//[of]:check lvalue
+//[c]Test if the expression is an l-value
+//[c]
+public func check lvalue (cc: compiler, source: node, e: expression)
+
+	if  ~ lvalue (e) && not in equate (cc)
+		error (cc, source, error must be lvalue)
+	end
+
+end
+//[cf]
+//[of]:not in equate
+equ not in equate (cc: compiler) = ~ current inside equate (cc)
+//[cf]
+//[of]:is in equate
+equ is in equate (cc: compiler) = current inside equate (cc)
+//[cf]
+//[cf]
+//[of]:error reporting 
+//[of]:error already defined (name, line, module, line)
+func error already defined (
+		cc: compiler, 
+		name: string,
+		line: int,
+		first module: module,
+		first line: int)
+
+	error (cc, line, error already defined, name)
+	error (cc, first module, first line, error first definition)
+
+end
+//[cf]
+//[of]:error already defined (name, line, type)
+func error already defined (
+		cc: compiler, 
+		name: string,
+		line: int,
+		type: named type)
+
+	def first module = module (type) : module
+	def first line = line (type)
+
+	error already defined (cc, name, line, first module, first line)
+
+end
+//[cf]
+//[of]:error already defined (name, line, definition)
+func error already defined (
+		cc: compiler, 
+		name: string,
+		line: int,
+		definition: definition)
+
+	def first module = module (definition) : module
+	def first line = line (definition)
+
+	error already defined (cc, name, line, first module, first line)
+
+end
+//[cf]
+
+//[of]:error (line, fmt)
+func error (cc: compiler, line: int, fmt: string)
+	error (cc, module (cc), line, fmt, nil)
+end
+//[cf]
+//[of]:error (line, fmt, arg1)
+func error (cc: compiler, line: int, fmt: string, arg1: -> void)
+	def args: [1] ->void
+	args[0] = arg1
+	error (cc, module (cc), line, fmt, args)
+end
+//[cf]
+//[of]:error (line, fmt, arg1, arg2)
+func error (cc: compiler, line: int, fmt: string, arg1: -> void, arg2: ->void)
+	def args: [2] ->void
+	args[0] = arg1
+	args[1] = arg2
+	error (cc, module (cc), line, fmt, args)
+end
+//[cf]
+//[of]:error (line, fmt, arg1, arg2, arg3)
+func error (cc: compiler, line: int, fmt: string, arg1: -> void, arg2: ->void, arg3: ->void)
+	def args: [3] ->void
+	args[0] = arg1
+	args[1] = arg2
+	args[2] = arg3
+	error (cc, module (cc), line, fmt, args)
+end
+//[cf]
+//[of]:error (line, fmt, arg1, arg2, arg3, arg4)
+func error (cc: compiler, line: int, fmt: string, arg1: -> void, arg2: ->void, arg3: ->void, arg4: ->void)
+	def args: [4] ->void
+	args[0] = arg1
+	args[1] = arg2
+	args[2] = arg3
+	args[3] = arg4
+	error (cc, module (cc), line, fmt, args)
+end
+//[cf]
+
+//[of]:error (source, fmt)
+func error (cc: compiler, source: node, fmt: string)
+	error (cc, module (cc), line (source), fmt, nil)
+end
+//[cf]
+//[of]:error (source, fmt, arg1)
+func error (cc: compiler, source: node, fmt: string, arg1: -> void)
+	def args: [1] ->void
+	args[0] = arg1
+	error (cc, module (cc), line (source), fmt, args)
+end
+//[cf]
+//[of]:error (source, fmt, arg1, arg2)
+func error (cc: compiler, source: node, fmt: string, arg1: -> void, arg2: ->void)
+	def args: [2] ->void
+	args[0] = arg1
+	args[1] = arg2
+	error (cc, module (cc), line (source), fmt, args)
+end
+//[cf]
+//[of]:error (source, fmt, arg1, arg2, arg3)
+func error (cc: compiler, source: node, fmt: string, arg1: -> void, arg2: ->void, arg3: ->void)
+	def args: [3] ->void
+	args[0] = arg1
+	args[1] = arg2
+	args[2] = arg3
+	error (cc, module (cc), line (source), fmt, args)
+end
+//[cf]
+//[of]:error (source, fmt, arg1, arg2, arg3, arg4)
+func error (cc: compiler, source: node, fmt: string, arg1: -> void, arg2: ->void, arg3: ->void, arg4: ->void)
+	def args: [4] ->void
+	args[0] = arg1
+	args[1] = arg2
+	args[2] = arg3
+	args[3] = arg4
+	error (cc, module (cc), line (source), fmt, args)
+end
+//[cf]
+
+//[of]:error (module, line, fmt)
+func error (cc: compiler, module: module, line: int, fmt: string)
+	error (cc, module, line, fmt, nil)
+end
+//[cf]
+//[of]:error (module, line, fmt, arg1)
+func error (cc: compiler, module: module, line: int, fmt: string, arg1: -> void)
+	def args: [1] ->void
+	args[0] = arg1
+	error (cc, module, line, fmt, args)
+end
+//[cf]
+//[of]:error (module, line, fmt, arg1, arg2)
+func error (cc: compiler, module: module, line: int, fmt: string, arg1: -> void, arg2: ->void)
+	def args: [2] ->void
+	args[0] = arg1
+	args[1] = arg2
+	error (cc, module, line, fmt, args)
+end
+//[cf]
+//[of]:error (module, line, fmt, arg1, arg2, arg3)
+func error (cc: compiler, module: module, line: int, fmt: string, arg1: -> void, arg2: ->void, arg3: ->void)
+	def args: [3] ->void
+	args[0] = arg1
+	args[1] = arg2
+	args[2] = arg3
+	error (cc, module, line, fmt, args)
+end
+//[cf]
+//[of]:error (module, line, fmt, arg1, arg2, arg3, arg4)
+func error (cc: compiler, module: module, line: int, fmt: string, arg1: -> void, arg2: ->void, arg3: ->void, arg4: ->void)
+	def args: [4] ->void
+	args[0] = arg1
+	args[1] = arg2
+	args[2] = arg3
+	args[3] = arg4
+	error (cc, module, line, fmt, args)
+end
+//[cf]
+
+//[of]:error (module, line, fmt, args)
+//[c]Write an error
+//[c]
+
+//[of]:append (string buffer, module, line) 
+//[c]Write a message
+//[c]
+func append (buffer: string buffer, module: module, line: int)
+
+	if not nil (module) && line > 0
+	
+		buffer << name (module)
+		
+		// msvc format
+		//buffer << "(line "
+		//buffer << line (cc)
+		//buffer <<  "): "
+		
+		// gcc format
+		buffer << ":" << line << ": "
+	
+	end
+
+end
+//[cf]
+
+func error (
+		cc: compiler, 
+		module: module, 
+		line: int, 
+		fmt: string, 
+		args: [] -> void)
+
+	def arg = args
+	
+	// Increase number of errors
+	++ number of errors (cc)
+	
+	def s = string buffer
+	
+	// insert context at the beginning of the message
+	append (s, module, line)
+	
+	def p = fmt
+	def c: char
+
+	repeat 
+		c= p++[]
+		if is nul (c)
+			break
+		elsif c==$#
+			c = p++[]
+			if c==$s
+				s << (arg++[]:string)
+			elsif c==$t
+				s << (arg++[]:type)
+			elsif c==$u
+				def arguments = (arg++[]:collection of expressions)
+				if not empty (arguments)
+					s << $(
+					each (arguments) ? e
+						if e <> first (arguments)
+							s << ", "
+						end
+						s << type (e)
+					end
+					s << $)
+				end
+			else
+				s << c
+			end
+		else
+			s << c
+		end
+	end
+
+	fputs_stderr (as string (s))
+	fputs_stderr ("\n")
+	release (s)
+end
+//[cf]
+//[cf]
+//[cf]
+//[of]:program element
+//[of]:initialize - release
+//[of]:initialize
+func initialize (c: collection of program elements, bundle: memory bundle)
+	initialize (collection (c))
+	bundle (c) = bundle
+end
+//[cf]
+//[cf]
+//[of]:adding - removing
+//[of]:add (node, value)
+func add (c: collection of program elements, node: node, value: object)
+
+	def e = allocate (bundle (c), sizeof local program element) : program element
+	
+	node (e) = node
+	value (e) = value
+
+	append (collection (c), e)
+end
+//[cf]
+//[of]:add (node, value, expose, directives)
+func add (
+		c: collection of program elements, 
+		node: node, 
+		value: object,
+		expose: bool,
+		directives: set of directives)
+
+	def e = allocate (bundle (c), sizeof local program element) : program element
+	
+	node (e) = node
+	value (e) = value
+	expose (e) = expose
+	directives (e) = directives
+
+	append (collection (c), e)
+
+end
+//[cf]
+//[cf]
+//[of]:enumerating
+//[of]:each
+equ each (c: collection of program elements)
+	each (collection (c)) ? e
+		yield (e: program element)
+	end
+end
+//[cf]
+//[cf]
+//[cf]
+//[of]:scope
+//[of]:instance creation
+//[of]:new scope
+func new scope (n: scope)
+	def scope = allocate memory (sizeof local scope): scope
+	initialize (scope, n)
+	return scope
+end
+//[cf]
+//[of]:delete
+func delete (s: scope)
+	release (s)
+	free memory (s)
+end
+//[cf]
+//[cf]
+//[of]:initialize - release
+//[of]:initialize
+func initialize (s: scope, next: scope)
+	next (s) = next
+	initialize (types (s))
+	initialize (definitions (s))
+end
+//[cf]
+//[of]:release
+func release (s: scope) : void
+	release (definitions (s))
+	release (types (s))
+	if not nil (next (s))
+		delete (next (s))
+	end
+end
+//[cf]
+//[cf]
+//[of]:adding - removing
+//[of]:add (definition)
+equ add (s: scope, d: definition) =
+	add definition (definitions (s), d)
+//[cf]
+//[of]:add (name, type)
+equ add (s: scope, name: string, type: named type) = 
+	add (types (s), name, type)
+//[cf]
+//[cf]
+//[of]:enumerating
+//[of]:each scope
+//[c]Lookup in all the hierarchy of scopes
+//[c]
+equ each scope (s: scope)
+
+	def scope = s
+	while not nil (scope)
+		yield (scope)
+		scope = next (scope)
+	end
+
+end
+//[cf]
+//[cf]
+//[cf]

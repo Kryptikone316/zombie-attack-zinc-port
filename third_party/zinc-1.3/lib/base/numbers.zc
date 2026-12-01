@@ -1,0 +1,44 @@
+///////////////////////////////////////////////////////////////////////////////
+// numbers - utility functions
+///////////////////////////////////////////////////////////////////////////////
+
+public func max (x: dword, y: dword)
+
+	if( x>y )
+		return x
+	else
+		return y
+	end
+
+end
+
+public func min (x: dword, y: dword)
+
+	if( x<y )
+		return x
+	else
+		return y
+	end
+
+end
+
+public func max (x: int, y: int)
+
+	if( x>y )
+		return x
+	else
+		return y
+	end
+
+end
+
+public func min (x: int, y: int)
+
+	if( x<y )
+		return x
+	else
+		return y
+	end
+
+end
+

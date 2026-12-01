@@ -1,0 +1,34 @@
+// For portability issues, these functions are still written in C
+
+import "base/types"
+
+struct file
+	dummy : int
+end
+
+public [name="c"]
+
+// from libc 
+import func fopen ([] char, [] char): file
+import func fclose (file): int
+import func fread (mem, size, size, file): size
+import func fwrite (mem, size, size, file): size
+import func puts ([] char): int
+
+import func calloc (size, size): mem
+import func free (mem)
+import func malloc (size): mem
+import func realloc (mem, size): mem
+
+// extension
+import func file_exists ([] char) : int
+import func file_size ([] char) : size
+import func fputs_stderr([] char) : void
+
+import func path_separator : char
+import func convert_full_name (string)
+
+equ path separator  = path_separator
+equ convert full name (filename: string) = convert_full_name (filename)
+
+end

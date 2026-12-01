@@ -1,0 +1,106 @@
+///////////////////////////////////////////////////////////////////////////////
+// vector
+///////////////////////////////////////////////////////////////////////////////
+
+import "base/types"
+import "base/memory"
+import "base/memory-allocator"
+
+typedef cell = -> void
+
+struct priv vector
+	allocated: size
+	array: [] cell
+end
+
+public struct vector : local priv vector
+	size: size
+end
+
+///////////////////////////////////////////////////////////////////////////////
+// Private methods
+///////////////////////////////////////////////////////////////////////////////
+
+//-----------------------------------------------------------------------------
+// Reserve space
+//-----------------------------------------------------------------------------
+func reserve (v: vector)
+
+	// Create new array
+	def new allocated = allocated (v) * 5 / 4 + 1
+	def new array = allocate memory (new allocated * sizeof cell):[]cell
+	
+	// Copy content of old array into the new one
+	copy (new array, array (v), allocated (v) * sizeof cell)
+
+	// Delete the old array
+	free memory (array (v))
+
+	allocated (v) = new allocated
+	array (v) = new array
+
+end
+
+///////////////////////////////////////////////////////////////////////////////
+// Accessing
+///////////////////////////////////////////////////////////////////////////////
+
+//-----------------------------------------------------------------------------
+// Append an element
+//-----------------------------------------------------------------------------
+public func append (v: vector, value: -> void)
+
+	def index = size (v)
+	if allocated (v) == index
+		reserve (v)
+	end
+	
+	array (v) [index] = value
+	
+	++size (v)
+
+end
+
+public equ  add (v: vector, value: -> void) = append (v, value)
+
+//-----------------------------------------------------------------------------
+// Returns an element
+//-----------------------------------------------------------------------------
+equ @at(v: vector, i: dword) = array(v)[i]
+
+//-----------------------------------------------------------------------------
+// Iterate on elements
+//-----------------------------------------------------------------------------
+public equ each (v: vector)
+	def i = 0:dword
+	def size = size (v)
+	while i < size
+		yield (v[i])
+		++i
+	end
+end
+
+
+///////////////////////////////////////////////////////////////////////////////
+// Testing
+///////////////////////////////////////////////////////////////////////////////
+
+public equ is empty (v: vector) = size(v) == 0
+public equ not empty (v: vector) = size(v) <> 0
+
+///////////////////////////////////////////////////////////////////////////////
+// Initialize - release
+///////////////////////////////////////////////////////////////////////////////
+
+public equ vector (n: size, v: vector) = initialize (v, n)
+
+public func initialize (v: vector, initial allocated: size)
+	size (v) = 0
+	allocated (v) = initial allocated
+	array (v) = allocate memory (initial allocated * sizeof cell): []cell
+end
+
+public func release (v: vector)
+	free memory (array (v))
+end
+

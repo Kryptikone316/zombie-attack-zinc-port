@@ -1,0 +1,10 @@
+///////////////////////////////////////////////////////////////////////////////
+// H.OS MIPS32r2/o32 platform constants
+///////////////////////////////////////////////////////////////////////////////
+//
+// H.OS handhelds use a 32-bit little-endian MIPS userland.  Keep this profile
+// separate from x86-32: the pointer width matches, but the named profile makes
+// the target choice auditable and leaves room for ABI-specific constants.
+//
+
+public equ size of pointer = 4

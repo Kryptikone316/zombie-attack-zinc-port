@@ -1,0 +1,261 @@
+///////////////////////////////////////////////////////////////////////////////
+// string
+///////////////////////////////////////////////////////////////////////////////
+
+import "base/types"
+import "base/memory"
+
+// The global empty string
+public def empty string = ""
+
+///////////////////////////////////////////////////////////////////////////////
+// Accessing
+///////////////////////////////////////////////////////////////////////////////
+
+//-----------------------------------------------------------------------------
+// Returns the length of the string
+//-----------------------------------------------------------------------------
+public func size (s: string)
+
+	def p = s
+	while not nul (p[])
+		++p
+	end
+
+	return p-s
+	
+end
+
+//-----------------------------------------------------------------------------
+// Compare two strings
+//-----------------------------------------------------------------------------
+public func compare (s1: string, s2: string)
+
+	def p1 = s1
+	def p2 = s2
+
+	def c: char
+	repeat
+		c = p1[]
+		if c<>p2[]
+			break
+		end
+		if is nul (c)
+			break
+		end
+		++p1
+		++p2
+	end
+	
+	return (c - p2[]):octet:int
+
+end
+
+//-----------------------------------------------------------------------------
+// Return the hash code of the string
+//-----------------------------------------------------------------------------
+public func hash (s: string)
+
+	def q = s
+	def sum = 12345
+	
+	while not nul (q[])
+		sum = (sum<<1) ^ q++[]:int
+	end
+	
+	return sum
+
+end
+
+//-----------------------------------------------------------------------------
+// Equality test function
+// to use when function pointer is required
+//-----------------------------------------------------------------------------
+public func is equal (s1: string, s2: string) 
+
+	return compare (s1, s2) == 0
+
+end
+
+///////////////////////////////////////////////////////////////////////////////
+// Writing
+///////////////////////////////////////////////////////////////////////////////
+
+//-----------------------------------------------------------------------------
+// append a single char
+//-----------------------------------------------------------------------------
+public func append (s: string, c: char)
+
+	s[] = c
+	return s+1
+
+end
+
+//-----------------------------------------------------------------------------
+// append a string
+//-----------------------------------------------------------------------------
+public func append (s: string, str: string)
+
+	def size = size (str)
+	copy (s , str, size)
+	return s + size
+
+end
+
+public equ @shl (s: string, c: char) = append (s, c)
+public equ @shl (s: string, str: string) = append (s, str)
+
+///////////////////////////////////////////////////////////////////////////////
+// Searching
+///////////////////////////////////////////////////////////////////////////////
+
+//-----------------------------------------------------------------------------
+// Returns the first occurrence of a char, nil if not found
+//-----------------------------------------------------------------------------
+public func first occurrence (s: string, c: char)
+
+	def q = s
+	def d = q++[]
+	while not nul (d)
+		if d==c
+			return q - 1
+		end
+		d = q++[]
+	end
+	
+	// not found
+	return nil
+
+end
+
+//-----------------------------------------------------------------------------
+// Returns the last occurrence of a char, nil if not found
+//-----------------------------------------------------------------------------
+public func last occurrence (s: string, c: char)
+
+	def q = s + size(s) - 1
+	while q:[]byte >= s:[]byte
+		
+		if q[] == c
+			return q
+		end
+		q -= 1
+		
+	end
+	
+	// not found
+	return nil
+	
+end
+
+//-----------------------------------------------------------------------------
+// Returns the first occurrence of a substring, nil if not found
+//-----------------------------------------------------------------------------
+public func first occurrence (s: string, t: string)
+
+	def p = s
+	def q = t
+	def c = p++[]
+	def d = q++[]
+	def size = size(q)
+	while not nul (d)
+		if c==d && is equal (p:mem, q:mem, size)
+			return p - 1
+		end
+		c = p++[]
+	end
+	
+	// not found
+	return nil
+end
+
+///////////////////////////////////////////////////////////////////////////////
+// Testing
+///////////////////////////////////////////////////////////////////////////////
+
+public equ @less than (s1: string, s2: string) = compare(s1,s2) < 0
+public equ @greater than (s1: string, s2: string) = compare(s1,s2) > 0
+public equ @less or equal (s1: string, s2: string) = compare(s1,s2) <= 0
+public equ @greater or equal (s1: string, s2: string) = compare(s1,s2) >= 0
+public equ @equal (s1: string, s2: string) = compare (s1, s2) == 0
+public equ @not equal (s1: string, s2: string) = compare (s1, s2) <> 0
+
+public equ is empty (s: string) = is nul (s[])
+public equ not empty (s: string) = not nul (s[])
+
+public equ starts with (s: string, c: char) = s[0]==c
+
+public func ends with (s: string, c: char)
+
+	// Test if the last char is the given one
+	
+	def len = size(s)
+	return (len>0) && (s[len-1]==c)
+	
+end
+
+public equ contains (s: string, t: string) = first occurrence (s,t) <> nil
+
+///////////////////////////////////////////////////////////////////////////////
+// Numerical conversion
+///////////////////////////////////////////////////////////////////////////////
+
+//-----------------------------------------------------------------------------
+// convert an hexadecimal string to an integer
+//-----------------------------------------------------------------------------
+public func hexa to dword (s: string)
+
+	def value = 0:d
+	def q = s
+	def c = q++[]
+	while not nul (c)
+		value <<= 4
+		if $0 <= c && c < $9 + 1:char
+			value += (c - $0):dword
+		elsif $a <= c && c < $f + 1:char
+			value += (c - $a + 10:char):dword
+		elsif $A <= c && c < $F + 1:char
+			value += (c - $A + 10:char):dword
+		else
+			break
+		end
+		c = q++[]
+	end
+	
+	return value
+
+end
+
+//-----------------------------------------------------------------------------
+// convert the string to an integer
+//-----------------------------------------------------------------------------
+public func decimal to integer (s: string)
+
+	def p = s
+	def c = p++[]
+	def neg = false
+	if c == $-
+		neg = true
+		c = p++[]
+	elsif c == $+
+		c = p++[]
+	end
+	
+	def value = 0
+	repeat
+		def digit = (c - $0):byte
+		if digit > 10:byte
+			break
+		end
+		
+		value = value * 10 + digit:int
+		c = p++[]
+	end
+	
+	if neg
+		value -!
+	end
+	
+	return value
+
+end

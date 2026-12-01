@@ -1,0 +1,17 @@
+Zinc 1.0
+
+Zinc is the compiler for the zinc programming language.
+
+License
+=======
+Zinc is licensed under The GNU Public License.
+See the file COPYING for more information.
+
+Changes
+=======
+Version 1.0
+	- First release
+
+Contact
+=======
+Marc Kerbiquet, mkerbiquet@users.sourceforge.net

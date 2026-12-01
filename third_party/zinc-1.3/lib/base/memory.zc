@@ -1,0 +1,113 @@
+///////////////////////////////////////////////////////////////////////////////
+// memory
+///////////////////////////////////////////////////////////////////////////////
+
+import "base/types"
+
+typedef bytes = [] byte
+typedef dwords = [] dword
+typedef chars = [] char
+
+//-----------------------------------------------------------------------------
+// Copies a memory block
+//-----------------------------------------------------------------------------
+public func copy (dst: mem, src: mem, size: size)
+	
+	def p = src:bytes
+	def q = dst:bytes
+	def limit = q + size
+
+	// Optimize for big memory blocks
+	if size>64
+	
+		// Align destination on a long word
+		while (q:dword & 3) <> 0
+			q++[] = p++[]
+		end
+
+		// Copy long words
+		limit -= 3
+		def pd = p:dwords
+		def qd = q:dwords
+		while qd<limit
+			qd++[] = pd++[]
+		end
+		limit += 3
+		p = pd:bytes
+		q = qd:bytes
+		
+	end
+	
+	while q<>limit
+		q++[] = p++[]
+	end
+
+end
+
+//-----------------------------------------------------------------------------
+// Moves a memory block
+//-----------------------------------------------------------------------------
+public func move (dst: mem, src: mem, size: size)
+
+	equ s = src:bytes
+	equ d = dst:bytes
+	
+	if d == s
+		return
+	end
+	
+	// incremental copy if dst is after src or 
+	// if dst is after the end of src
+	if d < s || s+size <= d
+		copy (d, s, size)
+	else
+		def q = d + size
+		def p = s + size
+		while q<>d
+			(--q)[] = (--p)[]
+		end
+	end
+
+end		
+	
+//-----------------------------------------------------------------------------
+// Returns the first occurrence of a char
+//-----------------------------------------------------------------------------
+public func first occurrence (buf: mem, c: char, size: size)
+
+	def p = buf:chars
+	def limit = p + size
+	while p<limit
+		if p[]==c
+			return p
+		end
+		++p
+	end
+
+	return nil	
+end
+
+//-----------------------------------------------------------------------------
+// Compare two memory blocks
+//-----------------------------------------------------------------------------
+public func compare (dst: mem, src: mem, size: size)
+
+	def p = src:bytes
+	def q = dst:bytes
+	def limit = q + size
+	
+	while q < limit
+		def diff = q[] - p[]
+		if diff <> 0:b
+			// extend with sign
+			return diff:octet:int
+		end
+		++p
+		++q
+	end
+	
+	return 0
+end
+
+public equ is equal (dst: mem, src: mem, size: size) = compare(dst, src, size)==0
+public equ not equal (dst: mem, src: mem, size: size) = compare(dst, src, size)<>0

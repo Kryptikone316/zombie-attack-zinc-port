@@ -1,0 +1,5 @@
+//[c]
+//[c]No cross platform build
+//[c]
+public equ size of pointer = sizeof (->void)
+

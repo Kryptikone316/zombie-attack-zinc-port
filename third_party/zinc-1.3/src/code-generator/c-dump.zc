@@ -1,0 +1,2161 @@
+//[c]c-dump - C code generator
+//[c]
+//[c]Zinc - Compiler for the zinc programming language
+//[c]Copyright (C) 2005-08 Marc Kerbiquet
+//[c]
+//[c]This program is free software; you can redistribute it and/or modify
+//[c]it under the terms of the GNU General Public License as published by
+//[c]the Free Software Foundation; either version 2 of the License, or
+//[c](at your option) any later version.
+//[c]
+//[c]This program is distributed in the hope that it will be useful,
+//[c]but WITHOUT ANY WARRANTY; without even the implied warranty of
+//[c]MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//[c]GNU General Public License for more details.
+//[c]
+//[c]You should have received a copy of the GNU General Public License
+//[c]along with this program; if not, write to the Free Software
+//[c]Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+//[c]
+import "base/types"
+import "text/string"
+import "text/string-buffer"
+import "collection/collection"
+import "collection/dictionary"
+import "bundle/memory-bundle"
+import "bundle/list-bundle"
+import "bundle/string-bundle"
+
+import "parser/module"
+
+//[of]:structures
+//[of]:global constant
+struct global constant
+	expose: bool
+	name:  string
+end
+//[cf]
+//[of]:litteral string dictionary
+struct litteral string dictionary: local dictionary
+	//empty
+end
+//[cf]
+//[of]:yield
+struct yield
+	environment: expression
+	previous: yield
+end
+//[cf]
+
+//[of]:label
+struct label
+	append: {label, string buffer} string buffer
+end
+//[cf]
+//[of]:	string label
+struct string label : local label
+	id: string
+end
+//[cf]
+//[of]:	identifier label
+struct identifier label : local label
+	id: string
+end
+//[cf]
+//[of]:	pointer label
+struct pointer label : local label
+	inner: label
+end
+//[cf]
+//[of]:	array label
+struct array label : local label
+	size: int
+	inner: label
+end
+//[cf]
+//[of]:	function label
+struct function label : local label
+	function: function
+end
+//[cf]
+//[of]:	function type label
+struct function type label : local label
+	function: function type
+	inner: label
+end
+//[cf]
+
+//[of]:c dump
+//[c]C Dump class
+//[c]
+public struct c dump
+
+	bundle: memory bundle
+	current function: function
+	index: int
+	tmp: local string buffer
+
+	// Scanning pass
+	module: module
+	count: int
+	
+	///////////////////////////////////////////////////////////////////////////
+	// Computed from the module
+	///////////////////////////////////////////////////////////////////////////
+	
+	// all used distinct litteral string
+	strings: local litteral string dictionary
+	wstrings: local litteral string dictionary
+
+	// all used distinct initializers
+	initializers: local list
+
+	// all used structures
+	structures: local list
+
+	// all used functions
+	functions: local list
+
+	// all used global variables
+	variables: local list
+	
+end
+//[cf]
+//[cf]
+//[of]:constants
+//[of]:naming convention
+enum naming convention
+	nc default
+	nc C
+end
+//[cf]
+//[cf]
+
+//[of]:class initialization
+//[of]:initialize c dump
+public func initialize c dump
+	initialize litteral string dictionary
+end
+//[cf]
+//[cf]
+//[of]:initialize - release
+//[of]:initialize
+public func initialize (d: c dump, bundle: memory bundle)
+
+	bundle (d) = bundle
+	initialize (tmp (d))
+	
+	initialize (strings (d))
+	initialize (wstrings (d))
+	initialize (initializers (d), bundle)
+	initialize (structures (d), bundle)
+	initialize (functions (d), bundle)
+	initialize (variables (d), bundle)
+
+end
+//[cf]
+//[of]:release
+public func release (d: c dump)
+	release (wstrings (d))
+	release (strings (d))
+	release (tmp (d))
+end
+//[cf]
+//[cf]
+//[of]:generate
+//[of]:flush module
+//[c]Flushes a module
+//[c]
+public func flush module (
+		d: c dump, 
+		stream: string buffer, 
+		module: module)
+//[c]
+//[c]Pass 1: scan all the parse tree
+//[c]- build list of litteral strings
+//[c]- build list of used functions
+//[c]- build list of used structures
+//[c]- build list of variables (locals and globals)
+//[c]
+	module (d) = module
+	count (d) = 1
+
+	current function (d) = nil	
+	scan list of expressions (d, first (elements (module)))
+//[c]
+//[c]Pass 2: flush code
+//[c]
+//[of]:	define all used structures
+	stream << "/* Define structures */\n\n"
+	
+	each (structures (d)) ? item
+		equ type = item: structure type
+		if is union (type)
+			stream << "union "
+		else
+			stream << "struct "
+		end
+		stream << extern name (type)
+		stream << ";\n"
+	end
+
+	each (structures (d)) ? item
+		// downcast
+		equ type = item: structure type
+		if defined (type)
+			if is union (type)
+				stream << "union"
+			else
+				stream << "struct"
+			end
+			stream << " "
+			stream << extern name (type)
+			stream << "\n{\n"
+		
+			if not nil (parent (type))
+				flush declaration (stream, parent (type), "__parent")
+				stream << ";\n"
+			end
+		
+			each (attributes (type)) ? a
+				equ attr = a:attribute
+				flush raw declaration (stream, storage type (attr), name (attr))
+				stream << ";\n"
+			end
+			
+			stream << "}"
+		end
+		stream << ";\n"
+	end
+//[cf]
+//[of]:	declare all functions
+	stream << "\n/* Declare all functions */\n\n"
+
+	each (functions (d)) ? item
+		equ function = item: function
+		
+		if  ~ expose (function) && is defined (function)
+			stream << "static "
+		else
+			stream << "extern "
+		end
+		flush function declaration (stream, function)
+		stream << ";\n"
+	end
+//[cf]
+//[of]:	declare all global variables
+	stream << "\n/* Declare all variables */\n\n"
+	
+	each (variables (d)) ? item
+		equ variable = item: variable
+		if defined (variable)
+			if ~ expose (variable)
+				stream << "static "
+			end
+		else
+			stream << "extern "
+		end
+		flush declaration (stream, storage type (variable), extern name (variable))
+		stream << ";\n"
+	end
+//[cf]
+//[of]:	define all litteral strings
+	each key and value (strings (d)) ? string, constant
+		equ c = constant: global constant
+		if ~ expose (c)
+			stream << "static "
+		end
+		stream << "char " << name (c) << "[]=\""
+
+		def p = string: string
+		def ch: char
+		repeat
+			ch = p++[]
+			if is nul (ch)
+				break
+			end
+			flush char (stream, ch)
+		end
+
+		stream << "\";\n"
+	end
+//[cf]
+//[of]:	define all litteral wstrings
+	each key and value (wstrings (d)) ? string, constant
+		equ c = constant: global constant
+		if ~ expose (c)
+			stream << "static "
+		end
+		stream << "unsigned short " << name (c) << "[]=L\""
+
+		def p = string: string
+		def ch: char
+		repeat
+			ch = p++[]
+			if is nul (ch)
+				break
+			end
+			flush char (stream, ch)
+		end
+
+		stream << "\";\n"
+	end
+//[cf]
+//[of]:	define all initializers
+	each (initializers (d)) ? item
+		equ i = item: collection expression
+		def c = user data (i): global constant
+		
+		if ~ expose (c)
+			stream << "static "
+		end
+		
+		equ type = target type (type (i): pointer type)
+		flush declaration (stream, type, name (c))
+		
+		stream << $=
+		stream << ${
+		flush initializer (d, stream, value (i), type)
+		stream << "};\n"
+	end
+//[cf]
+//[of]:	define all global variables
+	stream << "\n/* Define variables */\n\n"
+	
+	each (variables (d)) ? item
+		equ variable = item: variable
+		if defined (variable)
+			if ~ expose (variable)
+				stream << "static "
+			end
+			
+			flush declaration (stream, storage type (variable), extern name (variable))
+			if not nil (initial value (variable))
+				stream << $=
+				flush expression (d, stream, initial value (variable))
+			end
+			stream << ";\n"
+		end
+	end
+//[cf]
+//[of]:	define all functions
+	stream << "\n/* Define functions */\n\n"
+
+	each (functions (d)) ? item
+		equ function = item: function
+		
+		index (d) = 1
+		current function (d) = function
+	
+		if is defined (function)
+			if ~ expose (function)
+				stream << "static "
+			end
+			flush function declaration (stream, function)
+			stream << "\n"
+			stream << "{\n"
+			flush body (d, stream, function)
+			stream << "}\n\n"
+		end
+	end
+//[cf]
+
+end
+//[cf]
+//[cf]
+
+//[of]:Scan the program
+//[of]:scan list of expressions
+//[c]Scans a list of expressions
+//[c]
+func scan list of expressions (d: c dump, expressions: expression)
+
+	each (expressions) ? e
+		scan expression (d, e)
+	end
+
+end
+//[cf]
+//[of]:scan expression
+//[c]Scans an expression
+//[c]
+func scan expression (d: c dump, e: expression): void
+
+	switch opcode (e)
+	
+	///////////////////////////////////////////////////////////////////////////	
+	// scan an import
+	// some function flagged 'entry point' must be exposed
+	// even if never used.
+	///////////////////////////////////////////////////////////////////////////	
+	case e import
+	
+		scan sub module (d, value (e: module expression))
+	
+	///////////////////////////////////////////////////////////////////////////	
+	// scan a cast
+	///////////////////////////////////////////////////////////////////////////	
+	case e primitive cast
+		scan type (d, type (e))
+		scan expression (d, value (e:expression expression))
+		
+	///////////////////////////////////////////////////////////////////////////	
+	// scan a variable definition
+	///////////////////////////////////////////////////////////////////////////	
+	case e define variable
+
+		def v = value (e: variable expression)
+		
+		// Assign the curent function (block ?) that contain the variable
+		// Do it now because private globals may be referenced
+		// later in a function (then current function (d) would be wrong)
+		// Important: global variables can be referenced before being
+		// defined (when the definition is in a different module),
+		// that's why function (v) must always be initialized to nil.
+		function (v) = current function (d)
+
+		// the variable is used if it is public or if there is an initial
+		// value (initial value could have a side effect)
+		if expose (v) || not nil (initial value (v)) || not nil (proxy (v))
+			scan definition (d, v)
+		end
+	
+	///////////////////////////////////////////////////////////////////////////	
+	// scan a function definition
+	///////////////////////////////////////////////////////////////////////////	
+	case e define function
+
+		def f = value (e: function expression)
+		if expose (f)
+			scan definition (d, f)
+		end
+	
+	///////////////////////////////////////////////////////////////////////////	
+	// scan a litteral string
+	///////////////////////////////////////////////////////////////////////////	
+	case e litteral string
+		scan litteral string (d, e: string expression)
+		
+	///////////////////////////////////////////////////////////////////////////	
+	// scan initializer
+	///////////////////////////////////////////////////////////////////////////	
+	case e initializer
+		scan initializer (d, e: collection expression)
+		
+	///////////////////////////////////////////////////////////////////////////	
+	// scan a definition call
+	///////////////////////////////////////////////////////////////////////////	
+	case e definition
+		equ eval = e: definition expression
+		scan definition (d, definition (eval))
+		scan list of expressions (d, arguments (eval))
+	
+	///////////////////////////////////////////////////////////////////////////	
+	// scan a function reference
+	///////////////////////////////////////////////////////////////////////////	
+	case e function reference
+		equ f = value (e: function expression)
+		scan definition (d, f)
+	
+	case e primitive return
+		def returned expression = value (e: expression expression)
+		if not nil (returned expression)
+			scan expression (d, returned expression)
+		end
+
+	case e primitive while
+		scan expression (d, condition (e: loop expression))
+		scan list of expressions (d, block (e:loop expression))
+		
+	case e primitive repeat
+		scan list of expressions (d, block (e:rept expression))
+		
+	case e primitive switch
+		each rule (e:aswitch expression) ? i
+			scan list of expressions (d, block (i))
+		end
+		
+	case e primitive if
+		each condition (e:condition expression) ? c
+			if not nil (condition (c))
+				scan expression (d, condition (c))
+			end
+			scan list of expressions (d, block (c))
+		end
+			
+	case e primitive cond
+		scan expression (d, condition (e:condition operator expression))
+		scan expression (d, then expression (e:condition operator expression))
+		scan expression (d, otherwise expression (e:condition operator expression))
+	
+	case e primitive invoke
+		scan list of expressions (d, value (e:expression expression))
+		
+	case e block
+		scan list of expressions (d, value (e:collection expression))
+
+	case e sequence
+		scan list of expressions (d, sequence (e:sequence expression))
+	
+	end
+
+end
+//[cf]
+//[of]:scan sub module
+//[c]Scans a sub module
+//[c]
+func scan sub module (d: c dump, m: module): void
+	
+	if scanned (m)
+		return
+	end
+	scanned (m) = true
+
+	each (elements (m)) ? e
+	
+		switch opcode (e) 
+		case e import
+			scan sub module (d, value (e: module expression))
+		case e define variable
+			def v = value (e: variable expression)
+			expose (v) = false
+		case e define function
+			def f = value (e: function expression)
+			def entry point = value (directives (f), "entry point")
+			if expose (f)
+				if not nil (entry point) && is equal (entry point, "true")
+					scan definition (d, f)
+				else
+					// sub module: definitions are private
+					expose (f) = false
+				end
+			end
+		end
+		
+	end
+
+end
+//[cf]
+//[of]:scan definition
+//[c]Scans a definition
+//[c]
+func scan definition (d: c dump, definition: definition): void
+
+	// the definition is already used: return
+	if used (definition)
+		return
+	end
+	used (definition) = true
+	
+	switch opcode (definition)
+
+	///////////////////////////////////////////////////////////////////////////	
+	// Definition of a variable (or declaration)
+	///////////////////////////////////////////////////////////////////////////	
+	case d variable
+
+		// downcast
+		equ v = definition: variable
+		
+		scan type (d, type (v))
+		
+		if not nil (initial value (v))
+			scan expression (d, initial value (v))
+		end
+		
+		if not nil (proxy (v))
+			scan expression (d, proxy (v))
+		end
+		
+		def r = reference (v)
+		if not nil (r)
+			scan expression (d, r)
+		end
+		
+		def global = is nil (function (v))
+
+		// give a name to the variable
+		// only global variables use the C naming convention
+		if global & naming convention (directives (v)) == nc C
+			extern name (v) = name (v)
+		else
+			remove all (tmp (d))
+			append identifier (tmp (d), name (v))
+			append (tmp (d), count (d))
+			++ count (d)
+			extern name (v) = new string (bundle (d), as string (tmp (d)))
+		end
+
+		if is nil (r)
+		
+			// add the variable to the right list
+			if global
+				append (variables (d), v)
+			else
+				append (variables (function (v)), v)
+			end
+		
+		else
+		
+			if is initializer (r) || is litteral string (r)
+				equ c = user data (r): global constant
+				expose (c) = expose (v)
+				name (c) = extern name (v)
+			elsif  is function reference (r) || is reference (r)
+				// empty
+			else // proxy
+				def variable = value (r:variable expression)
+				expose (variable) = expose (v)
+				extern name (variable) = extern name (v)
+			end
+				
+		end
+		
+	///////////////////////////////////////////////////////////////////////////	
+	// Definition of a function
+	///////////////////////////////////////////////////////////////////////////	
+	case d function
+		
+		// downcast
+		equ f = definition: function
+		
+		// scan returned type
+		scan type (d, type (f))
+		
+		// scan type of each argument
+		each (arguments (f)) ? arg
+			scan type (d, type (arg))
+		end
+
+		// scan body		
+		if is defined (f)
+			initialize (variables (f), bundle (d))
+			def previous = current function (d)
+			current function (d) = f
+			scan list of expressions (d, instructions (f))
+			current function (d) = previous
+		end
+		
+		// give a name to the function
+		if naming convention (directives (f)) == nc C
+			extern name (f) = name (f)
+		else
+			remove all (tmp (d))
+			def name = name (f)
+			if ~ is alpha (name[0])
+				tmp (d) << "OP"
+			end
+			append identifier (tmp (d), name)
+			each (arguments (f)) ? a
+				tmp (d) << $_
+				flush identifier (tmp (d), type (a))
+			end
+			extern name (f) = new string (bundle (d), as string (tmp (d)))
+		end
+		
+		// add the function to the list
+		append (functions (d), f)
+		
+	end
+
+end
+//[cf]
+//[of]:scan type
+//[c]Scans a type
+//[c]
+func scan type (d: c dump, type: type): void
+
+	// the type is already used: return
+	if is used (type)
+		return
+	end
+	set used (type)
+
+	switch code (type)
+	
+	///////////////////////////////////////////////////////////////////////////	
+	// Scan a pointer
+	///////////////////////////////////////////////////////////////////////////	
+	case t pointer
+		scan type (d, target type(type: pointer type))
+
+	///////////////////////////////////////////////////////////////////////////	
+	// Scan a structure or union
+	///////////////////////////////////////////////////////////////////////////	
+	case t struct, t union
+	
+		equ s = type: structure type
+		
+		// name the structure
+		if naming convention (directives (s)) == nc C
+			extern name (s) = short name (s)
+		else
+			remove all (tmp (d))
+			
+			if is empty (name (s))
+				tmp (d) << "__anonymous_" << count (d)
+				++ count (d)
+			else
+				append identifier (tmp (d), short name (s))
+			end
+			extern name (s) = new string (bundle (d), as string (tmp (d)))
+		end
+		
+		// non defined structures does not require to be flushed
+		if ~ defined (s)
+			append (structures (d), s)
+			return
+		end
+		
+		// scan parent before adding the structure
+		if not nil (parent (s))
+			scan type (d, parent (s))
+		end
+
+		// scan non pointer attributes before adding the structure
+		each (s) ? attr
+			def attr type = storage type (attr)
+			if code (attr type) <> t pointer
+				scan type (d, attr type)
+			end
+		end
+		
+		append (structures (d), s)
+	
+		// scan pointer attributes AFTER  adding the structure
+		each (s) ? attr
+			def attr type = storage type (attr)
+			if code (attr type) == t pointer
+				scan type (d, target type (attr type : pointer type))
+			end
+		end
+		
+	///////////////////////////////////////////////////////////////////////////	
+	// Scan an array
+	///////////////////////////////////////////////////////////////////////////	
+	case t array
+
+		scan type (d, array type (type: array type))
+	
+	///////////////////////////////////////////////////////////////////////////	
+	// Scan a function
+	///////////////////////////////////////////////////////////////////////////	
+	case t func
+		scan type (d, returned type (type: function type))
+		each (signature (type: function type)) ? t
+			scan type (d, t)
+		end
+	
+	end
+
+end
+//[cf]
+//[of]:scan initializer
+//[c]Scans an initializer
+//[c]
+func scan initializer (d: c dump, initializer: collection expression)
+
+	// scan each part of the initializer
+	each (value (initializer)) ? e
+		scan expression (d, e)
+	end
+
+	// add the reference to the list of initializers
+	append (initializers (d), initializer)
+		
+	// set the reference to the global constant
+	def c = new global constant (bundle (d), false, get name (d))
+	user data (initializer) = c
+	
+end
+//[cf]
+//[of]:scan litteral string
+//[c]Scans a litteral string
+//[c]
+func scan litteral string (d: c dump, e: string expression)
+
+	if type (e) == wstring type
+		// check if already in the dictionary or add a new item
+		def c = value (wstrings (d), value (e))
+		if is nil (c)
+			c = new global constant (bundle (d), false, get name (d))
+			
+			// add the definition to the dictionary
+			add (wstrings (d), value (e), c)
+		end
+
+		// set the reference into the litteral expression
+		user data (e) = c
+
+	else
+		// check if already in the dictionary or add a new item
+		def c = value (strings (d), value (e))
+		if is nil (c)
+			c = new global constant (bundle (d), false, get name (d))
+			
+			// add the definition to the dictionary
+			add (strings (d), value (e), c)
+		end
+
+		// set the reference into the litteral expression
+		user data (e) = c
+
+	end
+	
+	
+end
+//[cf]
+//[of]:get name
+//[c]Gets a unique name
+//[c]
+func get name (d: c dump)
+
+	// create a name
+	remove all (tmp (d))
+	tmp (d) << "T" << count (d)
+	++ count (d)
+	return new string (bundle (d), as string (tmp (d)))
+	
+end
+//[cf]
+//[cf]
+//[of]:Flush the module
+//[of]:flush expression (d, stream, expression, type)
+//[c]Flushes any expression and force type
+//[c]
+func flush expression (d: c dump, stream: string buffer, e: expression, type: type)
+
+	def cast = ~ equals (type (e), type)
+	
+	if cast
+		stream << "(("
+		flush declaration (stream, type, empty string)
+		stream << $)
+	end
+	
+	flush expression (d, stream, e)
+	
+	if cast
+		stream << $)
+	end
+
+end
+//[cf]
+//[of]:flush expression (d, stream, expression)
+//[c]Flushes any expression
+//[c]
+func flush expression (d: c dump, stream: string buffer, e: expression) : bool
+
+	switch opcode (e)
+
+	///////////////////////////////////////////////////////////////////////
+	// Ignore
+	///////////////////////////////////////////////////////////////////////
+	case e ignore, e define function
+		return false
+
+	///////////////////////////////////////////////////////////////////////
+	// Litteral
+	///////////////////////////////////////////////////////////////////////
+	case e litteral integer
+		switch code (type (e))
+		case t byte
+			stream << "((unsigned char)"
+			stream << value (e: long expression): int
+			stream << $)
+
+		case t word
+			stream << "((unsigned short)"
+			stream << value (e: long expression): int
+			stream << $)
+
+		case t dword
+			stream << "((unsigned int)"
+			stream << value (e: long expression): int
+			stream << $)
+		
+		case t qword
+			stream << "((unsigned long long)"
+			stream << value (e: long expression): int
+			stream << $)
+		
+		case t octet
+
+			stream << "((char)"
+			stream << value (e: long expression): int
+			stream << $)
+
+		case t short
+
+			stream << "((short)"
+			stream << value (e: long expression): int
+			stream << $)
+
+		case t long
+			stream << "((long long)"
+			stream << value (e: long expression): int
+			stream << $)
+		
+		case t char
+
+			stream << $'
+			flush char (stream, value (e:long expression): char)
+			stream << $'
+		
+		case t wchar
+
+			stream << "((short)"
+			stream << value (e: long expression): int
+			stream << $)
+		
+		case t pointer
+		
+			stream << "(("
+			flush declaration (stream, type (e), empty string)
+			stream << ")"
+			stream << value (e: long expression): int
+			stream << $)
+		
+		else
+
+			// int, bool, enums, nil, ...
+			def value = value (e: long expression): int
+			if value <> 0x80000000
+				stream << value
+			else
+				// make gcc happy
+				stream << value: dword << $U
+			end
+
+		end
+		return true
+
+	///////////////////////////////////////////////////////////////////////
+	// Litteral string
+	///////////////////////////////////////////////////////////////////////
+	case e litteral string
+		equ c = user data (e): global constant
+		stream << name (c)
+		return true
+
+	///////////////////////////////////////////////////////////////////////
+	// Initializer
+	///////////////////////////////////////////////////////////////////////
+	case e initializer
+		equ c = user data (e): global constant
+
+		if is structure (target type (type (e): pointer type))
+			stream << "(&" << name (c) << $)
+		else
+			stream << name (c)
+		end
+		return true
+
+	///////////////////////////////////////////////////////////////////////////
+	// Definition
+	///////////////////////////////////////////////////////////////////////////
+	case e definition
+		flush definition (d, stream, e)
+		return true
+	
+	///////////////////////////////////////////////////////////////////////////
+	// Function reference
+	///////////////////////////////////////////////////////////////////////////
+	case e function reference
+		def function = value (e: function expression)
+		stream << extern name (function)
+		return true
+	
+	///////////////////////////////////////////////////////////////////////////
+	// Define a variable
+	///////////////////////////////////////////////////////////////////////////
+	case e define variable
+		def variable = value (e:variable expression)
+		
+		if not nil (initial value (variable))
+
+			stream << extern name (variable)
+			stream << $=
+			flush expression (d, stream, initial value (variable), type (variable))
+			return true
+
+		elsif not nil (proxy (variable))
+		
+			flush expression (d, stream, proxy (variable))
+			return true
+			
+		end
+
+	///////////////////////////////////////////////////////////////////////////
+	// Return
+	///////////////////////////////////////////////////////////////////////////
+	case e primitive return
+		stream << "return"
+		if not nil (value (e:expression expression))
+			stream << \w
+			flush expression (d, stream, value (e:expression expression), type (current function(d)))
+		end
+		return true
+
+	///////////////////////////////////////////////////////////////////////
+	// If
+	///////////////////////////////////////////////////////////////////////
+	case e primitive if
+		def item = value (e: condition expression)
+		
+		def prefix = "if("
+		while not nil (item)
+
+			if not nil (condition (item))
+
+				stream << prefix
+				flush expression (d, stream, condition (item))
+				stream << ")\n"
+				prefix = "else if("
+
+			else
+
+				stream << "else\n"
+			
+			end
+			flush block (d, stream, block (item))
+		
+			item = next sibling (item): condition item
+		end
+
+	///////////////////////////////////////////////////////////////////////
+	// While
+	///////////////////////////////////////////////////////////////////////
+	case e primitive while
+		def condition = condition (e: loop expression)
+		def block = block (e: loop expression)
+		
+		stream << "while("
+		flush expression (d, stream, condition)
+		stream << ")\n"
+		flush block (d, stream, block)
+	
+	///////////////////////////////////////////////////////////////////////
+	// Repeat 
+	///////////////////////////////////////////////////////////////////////
+	case e primitive repeat
+		def block = block (e: rept expression)
+		
+		stream << "while(1)\n"
+		flush  block (d, stream, block)
+
+	///////////////////////////////////////////////////////////////////////
+	// Block
+	///////////////////////////////////////////////////////////////////////
+	case e block
+		def block = value (e: collection expression)
+		flush instructions (d, stream, block)
+
+	///////////////////////////////////////////////////////////////////////
+	// Switch
+	///////////////////////////////////////////////////////////////////////
+	case e primitive switch
+		def expression = expression (e: aswitch expression)
+		def item = rules (e: aswitch expression)
+		
+		stream << "switch("
+		flush expression (d, stream, expression)
+		stream << ")\n{\n"
+		
+		while not nil (item)
+
+			def c = constants (item)
+			if not nil (c)
+				while not nil (c)
+					stream << "case " << value (c):int << ":\n"
+					c = next sibling (c): constant
+				end
+			else
+				stream << "default:\n"
+			end
+		
+			stream << "{\n"
+			flush instructions (d, stream, block (item))
+			stream << "break;\n}\n"
+		
+			item = next sibling (item): aswitch item
+		end
+		
+		stream << "}\n"
+
+	///////////////////////////////////////////////////////////////////////
+	// Condtional expression operator
+	///////////////////////////////////////////////////////////////////////
+	case e primitive cond
+		equ exp = e: condition operator expression
+		
+		stream << $(
+		flush expression (d, stream, condition (exp))
+		stream << $?
+		flush expression (d, stream, then expression (exp), type (exp))
+		stream << $:
+		flush expression (d, stream, otherwise expression (exp), type (exp))
+		stream << $)
+		return true
+
+	///////////////////////////////////////////////////////////////////////
+	// Cast
+	///////////////////////////////////////////////////////////////////////
+	case e primitive cast
+		def type = type (e)
+		def org  = value (e: expression expression)
+		flush expression (d, stream, org, type)
+		return true
+
+	///////////////////////////////////////////////////////////////////////
+	// Invoke
+	///////////////////////////////////////////////////////////////////////
+	case e primitive invoke
+		def arguments = value (e: expression expression)
+		
+		def reference = arguments
+		def type = type (reference)
+		def function type = target type(type: pointer type): function type
+		def signature = signature (function type)
+		
+		flush expression (d, stream, reference)
+	
+		def i = 0
+		def arg = next (reference)
+		stream << $(
+		def comma = false
+		while not nil (arg)
+			if comma
+				stream << $,
+			end
+			comma = true
+			flush expression (d, stream, arg, type (signature, i))
+			arg = next (arg)
+			++ i
+		end
+		stream << $)
+		return true
+		
+	///////////////////////////////////////////////////////////////////////
+	// Sequence
+	///////////////////////////////////////////////////////////////////////
+	case e sequence
+		equ exp = e: sequence expression
+	
+		stream << $(
+		def a = sequence (exp)
+		while not nil (a)
+			flush expression (d, stream, a)
+			a = next (a)
+			if not nil( a )
+				stream << $,
+			end
+		end
+		stream << $)
+		return true
+
+	///////////////////////////////////////////////////////////////////////
+	// Invalid
+	///////////////////////////////////////////////////////////////////////
+	else
+		stream << "*** unknown expression opcode ***"
+	end
+
+	return false
+
+end
+//[cf]
+
+//[of]:flush definition (d, stream, expression)
+//[c]Fushes a definition based expression
+//[c]
+func flush definition (d: c dump, stream: string buffer, e: expression)
+
+	def definition = definition (e: definition expression)
+	def arguments = arguments (e: definition expression)
+
+	flush definition (d, stream, definition, arguments)
+
+end
+//[cf]
+//[of]:flush definition (d, stream, definition, arguments)
+//[c]Fushes a definition based expression
+//[c]
+func flush definition (
+		d: c dump, 
+		stream: string buffer, 
+		definition: definition,
+		arguments: expression)
+
+	switch opcode (definition)
+
+	///////////////////////////////////////////////////////////////////////
+	// Argument
+	///////////////////////////////////////////////////////////////////////
+	case d argument
+
+		append identifier (stream, name (definition))
+
+	///////////////////////////////////////////////////////////////////////
+	// Variable
+	///////////////////////////////////////////////////////////////////////
+	case d variable
+
+		equ variable = definition: variable
+
+		if not nil (reference (variable))
+		
+			flush expression (d, stream, reference (variable))
+				
+		elsif is structure (storage type(variable))
+
+			stream << "(&"
+			stream << extern name (variable)
+			stream << $)
+
+		else
+			stream << extern name (variable)
+		end
+
+	///////////////////////////////////////////////////////////////////////
+	// Attribute
+	///////////////////////////////////////////////////////////////////////
+	case d attribute
+
+		equ attribute = definition: attribute
+		def e = arguments
+		def ea = is structure (storage type (attribute))
+		
+		if ea
+			stream << "(&"
+		end
+		stream << $(
+		flush expression (d, stream, e, pointer (structure(attribute)))
+		stream << "->"
+		append identifier (stream, name (attribute))
+		stream << $)
+		if ea
+			stream << $)
+		end
+	
+	///////////////////////////////////////////////////////////////////////
+	// Function call
+	///////////////////////////////////////////////////////////////////////
+	case d function
+
+		equ function = definition: function
+		
+		stream << extern name (function)
+		stream << $(
+		
+		def a = arguments (function)
+		each (arguments) ? e
+			flush expression (d, stream, e, type (a))
+			a = next (a)
+			if not nil( a )
+				stream << $,
+			end
+		end
+		stream << $)
+
+	///////////////////////////////////////////////////////////////////////
+	// Break and continue
+	///////////////////////////////////////////////////////////////////////
+	case d break
+		stream << "break"
+	case d continue
+		stream << "continue"
+
+	///////////////////////////////////////////////////////////////////////
+	// Pointers
+	///////////////////////////////////////////////////////////////////////
+	case d pointer assign
+
+		def left  = arguments
+		def right = next (left)
+		while opcode (left) == e primitive cast
+			left = value (left: expression expression)
+		end
+		def type = type (left)
+		flush expression (d, stream, left)
+		stream << $=
+		flush expression (d, stream, right, type)
+	
+	case d pointer at
+
+		def pointer = arguments
+		def ea = is structure (target type(type(pointer): pointer type))
+		
+		if ~ea 
+			stream << "(*"
+		end
+		flush expression (d, stream, pointer)
+		if ~ea
+			stream << $)
+		end
+
+	case d is nil
+
+		stream << "((void*)"
+		flush expression (d, stream, arguments)
+		stream << "==(void*)0)"
+	
+	case d not nil
+
+		stream << "((void*)"
+		flush expression (d, stream, arguments)
+		stream << "!=(void*)0)"
+
+	case d pointer eq
+		flush pointer comparator (d, stream, "==" , arguments)
+	case d pointer ne
+		flush pointer comparator(d, stream, "!=" , arguments)
+	case d pointer le
+		flush pointer comparator(d, stream, "<=" , arguments)
+	case d pointer lt
+		flush pointer comparator(d, stream, "<"  , arguments)
+	case d pointer ge
+		 flush pointer comparator(d, stream, ">=" , arguments)
+	case d pointer gt
+		 flush pointer comparator(d, stream, ">"  , arguments)
+
+	///////////////////////////////////////////////////////////////////////
+	// Binary operators
+	///////////////////////////////////////////////////////////////////////
+	case d eq, d bool eq
+		flush binary operator(d, stream, "==" , arguments)
+	case d ne, d bool ne
+		flush binary operator(d, stream, "!=" , arguments)
+	case d le
+		flush binary operator(d, stream, "<=" , arguments)
+	case d lt
+		flush binary operator(d, stream, "<"  , arguments)
+	case d ge
+		flush binary operator(d, stream, ">=" , arguments)
+	case d gt
+		flush binary operator(d, stream, ">"  , arguments)
+	
+	case d and, d bool and
+		flush binary operator(d, stream, "&", arguments)
+	case d or,  d bool or
+		flush binary operator(d, stream, "|", arguments)
+		
+	case d bool andand
+		flush binary operator(d, stream, "&&", arguments)
+	case d bool oror
+		flush binary operator(d, stream, "||", arguments)
+		
+	case d xor
+		flush binary operator (d, stream, "^", arguments);
+
+	case d bool xor
+		flush binary operator (d, stream, "!=", arguments)
+
+	case d not
+		flush prefix operator (d, stream, "~", arguments)
+
+	case d bool not
+		flush prefix operator (d, stream, "!", arguments)
+	
+	case d add
+		flush binary operator (d, stream, "+" , arguments)
+	case d sub
+		flush binary operator (d, stream, "-" , arguments)
+	case d mul
+		flush binary operator (d, stream, "*" , arguments)
+	case d div
+		flush binary operator (d, stream, "/" , arguments)
+	case d mod
+		flush binary operator (d, stream, "%" , arguments)
+	case d shl
+		flush binary operator (d, stream, "<<", arguments)
+	case d shr
+		flush binary operator (d, stream, ">>", arguments)
+	
+	case d assign
+		flush assignment(d, stream, "="  , arguments)
+	case d assign add
+		flush assignment(d, stream, "+=" , arguments)
+	case d assign sub
+		flush assignment(d, stream, "-=" , arguments)
+	case d assign mul
+		flush assignment(d, stream, "*=" , arguments)
+	case d assign div
+		flush assignment(d, stream, "/=" , arguments)
+	case d assign mod
+		flush assignment(d, stream, "%=" , arguments)
+	case d assign shl
+		flush assignment(d, stream, "<<=", arguments)
+	case d assign shr
+		flush assignment(d, stream, ">>=", arguments)
+	
+	case d assign and
+		flush assignment(d, stream, "&=", arguments)
+	case d assign or 
+		flush assignment(d, stream, "|=", arguments)
+	case d assign xor
+		flush assignment(d, stream, "^=", arguments)
+	case d assign not
+		flush unary assignment(d, stream, " = ~", arguments)
+	case d assign neg
+		flush unary assignment(d, stream, " = -", arguments)
+	
+	///////////////////////////////////////////////////////////////////////
+	// Unary plus and minus
+	///////////////////////////////////////////////////////////////////////
+	case d pos
+		flush expression(d, stream, arguments)
+	case d neg
+		flush prefix operator(d, stream, "-", arguments)
+
+	///////////////////////////////////////////////////////////////////////
+	// Increment and decrement
+	///////////////////////////////////////////////////////////////////////
+	case d pre inc 
+		flush prefix operator (d, stream, "++", arguments)
+	case d pre dec 
+		flush prefix operator (d, stream, "--", arguments)
+	case d post inc
+		flush postfix operator(d, stream, "++", arguments)
+	case d post dec
+		flush postfix operator(d, stream, "--", arguments)
+
+	///////////////////////////////////////////////////////////////////////
+	// Array operators
+	///////////////////////////////////////////////////////////////////////
+	case d array add       
+		flush binary operator (d, stream, "+" , arguments)
+	case d array sub       
+		flush binary operator (d, stream, "-" , arguments)
+	case d array pre inc   
+		flush prefix operator (d, stream, "++", arguments)
+	case d array pre dec   
+		flush prefix operator (d, stream, "--", arguments)
+	case d array post inc  
+		flush postfix operator (d, stream, "++", arguments)
+	case d array post dec  
+		flush postfix operator (d, stream, "--", arguments)
+	case d array assign add
+		flush assignment (d, stream, "+=", arguments)
+	case d array assign sub
+		flush assignment (d, stream, "-=", arguments)
+	case d array diff      
+		flush binary operator (d, stream, "-" , arguments)
+
+	case d array at
+
+		def array = arguments;
+		def index = next(arguments)
+		
+		def array type = target type (type (arguments):pointer type)
+		def ea = is structure (array type (array type: array type))
+		
+		if ea
+			stream << "(&"
+		end
+		stream << $(
+		flush expression (d, stream, array)
+		stream << $[
+		if not nil (index)
+			flush expression (d, stream, index)
+		else
+			stream << "0"
+		end
+		stream << "])"
+		if ea
+			stream << $)
+		end
+	
+	///////////////////////////////////////////////////////////////////////
+	// Invalid
+	///////////////////////////////////////////////////////////////////////
+	else
+		stream << "*** unknown definition opcode ***"
+	end
+
+end
+//[cf]
+
+//[of]:flush instruction (d, stream, expression)
+//[c]Flushes an instruction
+//[c]
+func flush instruction (d: c dump, stream: string buffer, e: expression)
+
+	if flush expression (d, stream, e)
+		stream << ";\n"
+	end
+
+end
+//[cf]
+//[of]:flush instructions (d, stream, block)
+//[c]Flushes a block of instructions
+//[c]
+func flush instructions (d: c dump, stream: string buffer, block: expression)
+
+	each (block) ? instr
+		flush instruction (d, stream, instr)
+	end
+
+end
+//[cf]
+//[of]:flush block (d, stream, block)
+//[c]Flushes a block of instructions
+//[c]
+func flush block (d: c dump, stream: string buffer, block: expression)
+
+	stream << "{\n"
+	flush instructions (d, stream, block)
+	stream << "}\n"
+
+end
+//[cf]
+
+//[of]:flush prefix operator(d, stream\:, op, expression)
+//[c]Flushes unary prefixed operator
+//[c]
+func flush prefix operator(d: c dump, stream: string buffer, op: string, e: expression)
+
+	stream << $(
+	stream << op
+	flush expression (d, stream, e)
+	stream << $)
+
+end
+//[cf]
+//[of]:flush postfix operator (d, stream, op, expression)
+//[c]Flushes unary prefixed operator
+//[c]
+func flush postfix operator (d: c dump, stream: string buffer, op: string, e: expression)
+
+	stream << $(
+	flush expression (d, stream, e)
+	stream << op
+	stream << $)
+
+end
+//[cf]
+//[of]:flush binary operator (d, stream, op, arguments)
+//[c]Flushes binary operator
+//[c]
+func flush binary operator (d: c dump, stream: string buffer, op: string, arguments: expression)
+
+	stream << $(
+	flush expression (d, stream, arguments)
+	stream << op
+	flush expression (d, stream, next (arguments))
+	stream << $)
+
+end
+//[cf]
+//[of]:flush pointer comparator(d, stream, op, arguments)
+//[c]Flushes pointer comparator
+//[c]
+func flush pointer comparator(d: c dump, stream: string buffer, op: string, arguments: expression)
+
+	stream << "((void*)"
+	flush expression (d, stream, arguments)
+	stream << op
+	stream << "(void*)"
+	flush expression (d, stream, next (arguments))
+	stream << $)
+
+end
+//[cf]
+//[of]:flush assignment (d, stream, op, arguments)
+//[c]Flushes Assignment
+//[c]
+func flush assignment (d: c dump, stream: string buffer, op: string, arguments: expression)
+
+	flush expression (d, stream, arguments)
+	stream << op
+	flush expression (d, stream, next (arguments))
+
+end
+//[cf]
+//[of]:flush unary assignment (d, stream, op, arguments)
+//[c]Flushes Unary Assignment
+//[c]
+func flush unary assignment (
+		d: c dump, 
+		stream: string buffer, 
+		op: string, 
+		arguments: expression)
+
+	flush expression (d, stream, arguments)
+	stream << op
+	flush expression (d, stream, arguments)
+
+end
+//[cf]
+
+//[of]:flush initializer (d, stream, expression, type)
+func flush initializer (
+		d: c dump, 
+		stream: string buffer, 
+		expression: expression, 
+		type: type): expression
+
+	def e = expression
+
+	if is struct (type)
+		equ t = type: structure type
+		if not nil (parent (t))
+			e = flush initializer (d, stream, e, parent (t))
+		end
+		each (t) ? a
+			e = flush initializer (d, stream , e, storage type (a))
+		end
+		
+	elsif is union (type)
+		equ t = type: structure type
+		if not nil (attributes (t))
+			e = flush initializer (d, stream, e, storage type (attributes (t)))
+		end
+		
+	elsif is array (type)
+		equ t = type: array type
+		def cell type = array type (t)
+		while not nil (e)
+			e = flush initializer (d, stream, e, cell type)
+		end
+
+	else
+		flush expression (d, stream, e, type)
+		e = next (e)
+		if not nil (e)
+			stream  << ","
+		end
+	end
+
+	return e
+
+end
+//[cf]
+//[of]:flush body (d, stream, function)
+//[c]Flushes variables of a function
+//[c]
+func flush body (d: c dump, stream: string buffer, function: function)
+
+	// Flush variables
+	each (variables (function)) ? item
+		equ variable = item: variable
+		
+		remove all (tmp (d))
+		append identifier (tmp (d), name (variable))
+		append(tmp (d), $_)
+		append(tmp (d), index (d)++)
+		
+		extern name (variable) = new string (bundle (d), as string(tmp (d)))
+
+		flush declaration (stream, storage type (variable), extern name (variable))
+		stream << ";\n"
+	end
+	
+	// Flush instructions
+	flush instructions (d, stream, instructions (function))
+
+end
+//[cf]
+//[cf]
+
+//[of]:Utility functions
+//[of]:flush function declaration (stream, function)
+//[c]Flushes function declaration
+//[c]
+func flush function declaration (stream: string buffer, function: function)
+
+	def label = function label (function)
+	def type = type (function)
+	flush declaration (stream, type, label)
+
+end
+//[cf]
+//[of]:flush raw declaration (stream, type, name)
+//[c]Flushes a declaration with a string as label
+//[c]
+func flush raw declaration (stream: string buffer, type: type, name: string)
+
+	def label = identifier label (name)
+	flush declaration (stream, type, label)
+
+end
+//[cf]
+//[of]:flush declaration (stream, type, name)
+//[c]Flushes a declaration with a string as label
+//[c]
+func flush declaration (stream: string buffer, type: type, name: string)
+
+	def label = string label (name)
+	flush declaration (stream, type, label)
+
+end
+//[cf]
+//[of]:flush declaration (stream, type, label)
+//[c]Flushes a declaration
+//[c]
+func flush declaration (stream: string buffer, type: type, label: label) : void
+
+	switch  code (type)
+
+	case t bool
+		stream << "int"
+	case t byte
+		stream << "unsigned char"
+	case t word
+		stream << "unsigned short"
+	case t dword
+		stream << "unsigned int"
+	case t qword
+		stream << "unsigned long long"
+	case t octet
+		stream << "char"
+	case t short
+		stream << "short"
+	case t int
+		stream << "int"
+	case t long
+		stream << "long long"
+	case t enum
+		stream << "int"
+	case t char
+		stream << "char"
+	case t wchar
+		stream << "unsigned short"
+	case t void
+		stream << "void"
+	case t nil
+		stream << "void*"
+	
+	case t struct
+		stream << "struct "
+		stream << extern name (type: structure type)
+	
+	case t union
+		stream << "union "
+		stream << extern name (type: structure type)
+	
+	case t pointer
+		equ pointer = type : pointer type
+		def ptr = pointer label (label)
+		def target = target type (pointer)
+		
+		// in C, a pointer to an array is a pointer
+		if is array (target)
+			target = array type (target: array type)
+		end
+		
+		flush declaration (stream, target, ptr)
+		return
+	
+	case t array
+		equ array = type : array type
+		def ary = array label (array size (array), label)
+		flush declaration (stream, array type (array), ary)
+		return
+	
+	case t func
+		equ function = type : function type
+		def f = function type label (function, label)
+		flush declaration (stream, returned type (function), f)
+		return
+	
+	else
+		stream << "*** unknown type ***"
+	end
+
+	stream << \w << label
+end
+//[cf]
+//[of]:flush char (stream, char)
+//[c]Flushes a character to the output stream
+//[c]
+func flush char (stream: string buffer, c: char)
+
+	if c:byte < 32:byte
+
+		switch c
+		case \a
+			stream << "\\a"
+		case \b
+			stream << "\\b"
+		case \f
+			stream << "\\f"
+		case \n
+			stream << "\\n"
+		case \r
+			stream << "\\r"
+		case \t
+			stream << "\\t"
+		case \v
+			stream << "\\v"
+		else
+			stream  << "\\x"
+			def s: [4] char
+
+			def q = c>>4
+			if q >= 10:char
+				q += $a - 10:char
+			else
+				q += $0
+			end
+			stream << q
+			q = c & 15:char
+			if q >= 10:char
+				q += $a - 10:char
+			else
+				q += $0
+			end
+			stream << q
+		end
+
+	else
+		switch c
+		case $"
+			stream << "\\\""
+		case $'
+			stream << "\\'"
+		case $\
+			stream << "\\\\"
+		else
+			stream << c
+		end
+	end
+
+end
+//[cf]
+//[of]:flush identifier (stream, type)
+//[c]Gets an identifier from a type
+//[c]
+func flush identifier (sb: string buffer, type: type): void
+
+	switch code (type)
+	case t bool
+		sb << "bo"
+	case t byte
+		sb << "by"
+	case t word
+		sb << "wo"
+	case t dword
+		sb << "dw"
+	case t qword
+		sb << "qw"
+	case t octet
+		sb << "oc"
+	case t short
+		sb << "sh"
+	case t int
+		sb << "in"
+	case t long
+		sb << "ln"
+	case t char
+		sb << "ch"
+	case t wchar
+		sb << "wc"
+	case t void
+		sb << "vo"
+	
+	case t enum
+		sb << "e_"
+		append identifier (sb, name (type: enumeration type))
+	
+	case t struct, t union
+		sb << "s_"
+		append (sb, extern name (type: structure type))
+	
+	case t pointer
+		sb << "p_"
+		flush identifier (sb, target type (type: pointer type))
+	
+	case t array
+		sb << "a_"
+		flush identifier (sb, array type (type: array type))
+	
+	case t func
+		sb << "f_"
+		each (signature (type: function type)) ? t
+			flush identifier (sb, t)
+		end
+		flush identifier (sb, returned type (type: function type))
+	end
+	
+end
+//[cf]
+//[of]:append identifier (stream, string)
+//[c]Gets an identifier from the token string
+//[c]
+func append identifier (sb: string buffer, s: string)
+
+	def p = s
+	if is empty (p)
+		return
+	end
+
+	def c: char
+	
+	// avoid any conflict with a reserved C keyword
+	sb << $_
+	
+	repeat
+		c = p++[]
+		if is nul (c)
+			break
+		end
+		if c==\w || c==$@
+			sb << $_
+		else
+			sb << c
+		end
+	end
+
+end
+//[cf]
+
+//[of]:naming convention (set of directives)
+//[c]naming convention from a set of directives
+//[c]
+func naming convention (s: set of directives)
+
+	def nc : naming convention
+	def value = value (s, "name")
+	if not nil (value) && is equal (value, "c")
+		nc = nc C
+	else
+		nc = nc default
+	end
+	return nc
+
+end
+//[cf]
+//[of]:calling convention (set of directives)
+//[c]calling convention from a set of directives
+//[c]
+equ calling convention (s: set of directives) = 
+
+	value (s, "call")
+
+//[cf]
+//[cf]
+//[of]:Utility objects
+//[of]:function type label
+//[c]
+func  function type label (f: function type, inner: label, return self: function type label)
+
+	append (self) = ^append (function type label, string buffer)
+	function (self) = f
+	inner (self) = inner
+
+end
+//[c]
+func append (self: function type label, stream: string buffer)
+
+	stream << $(
+	stream << inner (self)
+	stream << ")("
+	
+	def signature = signature (function (self))
+	def i = 0
+	def n = size (signature)
+	while (i < n)
+
+		def arg type = type (signature, i)
+		if i > 0
+			stream << $,
+		end
+		flush declaration (stream, arg type, empty string)
+		++i
+	
+	end
+
+	stream << $)
+	
+	return stream
+
+end
+//[cf]
+//[of]:function label
+//[c]
+func  function label (f: function, return self: function label)
+
+	append (self) = ^append (function label, string buffer)
+	function (self) = f
+
+end
+//[c]
+func append (self: function label, sb: string buffer)
+
+	def f = function (self)
+
+	def cc = calling convention (directives (f))
+	if not nil (cc)
+		sb << cc << \w
+	end
+		
+	sb << extern name (f)
+	sb << $(
+	
+	def comma = false
+
+	each (arguments (f)) ? arg
+		if comma
+			sb << ", "
+		else
+			comma = true
+		end
+		flush raw declaration (sb, type (arg), name (arg))
+	end
+	sb << $)
+
+	return sb
+
+end
+//[cf]
+//[of]:array label
+//[c]
+func array label (size: int, inner: label, return self: array label)
+
+	append (self) = ^append (array label, string buffer)
+	inner (self) = inner
+	size (self) = size
+
+end
+//[c]
+func append (self: array label, stream: string buffer)
+
+	stream << $( << inner (self) << $)
+	stream << $[
+	
+	if size (self) <> 0
+		stream << size (self) 
+	end
+	
+	stream << $]
+	return stream
+
+end
+//[cf]
+//[of]:pointer label
+//[c]
+func  pointer label (inner: label, return self: pointer label)
+
+	append (self) = ^append (pointer label, string buffer)
+	inner (self) = inner
+
+end
+//[c]
+func append (self: pointer label, stream: string buffer)
+
+	stream << $* << inner (self)
+	return stream
+
+end
+//[cf]
+//[of]:identifier label
+//[c]
+func  identifier label (s: string, return self: identifier label)
+
+	append (self) = ^append (identifier label, string buffer)
+	id (self) = s
+
+end
+//[c]
+func append (self: identifier label, stream: string buffer)
+
+	append identifier (stream, id (self))
+	return stream
+
+end
+//[cf]
+//[of]:string label
+//[c]
+func string label (s: string, return self: string label)
+
+	append (self) = ^append (string label, string buffer)
+	id (self) = s
+
+end
+//[c]
+func append (self: string label, stream: string buffer)
+
+	stream << id (self)
+	return stream
+
+end
+//[cf]
+//[of]:label
+//[c]
+equ @shl (stream: string buffer, self: label) = 
+
+	append (self) {self, stream}
+
+//[cf]
+
+//[of]:yield
+//[c]Stack of environments
+//[c]
+//[of]:	local yield (expression, previous yield) -> (yield)
+//[c]
+func local yield (e: expression, p: yield, y: yield)
+
+	environment (y) = e
+	previous (y) = p
+
+end
+//[cf]
+//[cf]
+//[of]:global constant
+//[c]global constant
+//[c]
+//[of]:	new global constant (bundle, expose, name)
+func new global constant (bundle: memory bundle, expose: bool, name: string)
+	def g = allocate (bundle, sizeof local global constant): global constant
+	expose (g) = expose
+	name (g) = name
+	return g
+end
+//[cf]
+//[cf]
+//[of]:litteral string dictionary
+//[c]Dictionary name -> global constant
+//[c]
+//[c]class initialization
+//[c]
+//[of]:	initialize litteral string dictionary
+func initialize litteral string dictionary
+	hash (litteral string dictionary class) = ^hash (string)
+	is equal (litteral string dictionary class) = ^is equal (string, string)
+end
+//[cf]
+//[c]
+//[c]initialize
+//[c]
+//[of]:	initialize (d)
+public func initialize (d: litteral string dictionary)
+	initialize (super (d), litteral string dictionary class)
+end
+//[cf]
+//[c]
+//[c]adding - removing
+//[c]
+//[of]:	add (d, string, global constant)
+//[c]
+public equ add (
+		d: litteral string dictionary, 
+		string: string, 
+		constant: global constant) = 
+	
+	add (super (d), string, constant)
+//[cf]
+//[c]
+//[c]accessing
+//[c]
+//[of]:	value (d, string)
+public equ value (d: litteral string dictionary, str: string) = value (super (d), str): global constant
+//[cf]
+//[c]
+//[c]globals
+//[c]
+//[of]:	litteral string dictionary class
+def litteral string dictionary class: local dictionary class
+//[cf]
+//[cf]
+//[cf]

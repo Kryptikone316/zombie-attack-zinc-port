@@ -1,0 +1,123 @@
+//[c]token - the token class
+//[c]
+//[c]Zinc - Compiler for the zinc programming language
+//[c]Copyright (C) 2005-08 Marc Kerbiquet
+//[c]
+//[c]This program is free software; you can redistribute it and/or modify
+//[c]it under the terms of the GNU General Public License as published by
+//[c]the Free Software Foundation; either version 2 of the License, or
+//[c](at your option) any later version.
+//[c]
+//[c]This program is distributed in the hope that it will be useful,
+//[c]but WITHOUT ANY WARRANTY; without even the implied warranty of
+//[c]MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//[c]GNU General Public License for more details.
+//[c]
+//[c]You should have received a copy of the GNU General Public License
+//[c]along with this program; if not, write to the Free Software
+//[c]Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+//[c]
+import "base/types"
+
+//[of]:token types
+public enum token
+	A INVALID	// invalid character
+	A EOF
+	
+	A ID
+	A INTEGER
+	A STRING
+	A WSTRING
+	A CHAR
+	A WCHAR
+	
+	A ADD
+	A SUB
+	A MUL
+	A DIV
+	A MOD
+	A SHL
+	A SHR
+	A AND
+	A OR
+	A XOR
+	A NOT
+	A INC
+	A DEC
+	A ANDAND
+	A OROR
+	
+	A ASSIGN ADD
+	A ASSIGN SUB
+	A ASSIGN MUL
+	A ASSIGN DIV
+	A ASSIGN MOD
+	A ASSIGN SHL
+	A ASSIGN SHR
+	A ASSIGN AND
+	A ASSIGN OR
+	A ASSIGN XOR
+	A ASSIGN DOT
+	A ASSIGN
+	A ASSIGN NOT
+	A ASSIGN NEG
+	A EQ
+	A NE
+	A LE
+	A LT
+	A GE
+	A GT
+	
+	A RETURN
+	A IF
+	A ELSIF
+	A ELSE
+	A WHILE
+	A END
+	A DEF
+	A EQU
+	A STRUCT
+	A UNION
+	A ENUM
+	A FUNC
+	A REPEAT
+	A TYPEDEF
+	A SIZEOF
+	A SWITCH
+	A CASE
+	A PUBLIC
+	A PRIVATE
+	A CONST
+	A IMPORT
+	
+	A BR
+	A DOT
+	A COMMA
+	A COLON
+	A EXCLAMATION
+	A SHARP
+	A QUESTION
+	A DOLLAR
+	
+	A LPAREN
+	A RPAREN
+	A LBRACE
+	A RBRACE
+	A LBRAC
+	A RBRAC
+	
+	A ARROW	// ->
+	
+	// *** end of terminals ***
+	
+	// *** end of non-terminals ***
+	
+	A USER
+end
+//[cf]
+//[of]:lexeme
+public union lexeme
+	string value: string
+	long value: int
+end
+//[cf]

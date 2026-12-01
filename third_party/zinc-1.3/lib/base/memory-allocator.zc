@@ -1,0 +1,116 @@
+///////////////////////////////////////////////////////////////////////////////
+// memory-allocator - simple memory allocator
+///////////////////////////////////////////////////////////////////////////////
+
+import "base/types"
+import "base/memory"
+import "libc/io"
+
+///////////////////////////////////////////////////////////////////////////////
+// global variables
+///////////////////////////////////////////////////////////////////////////////
+
+typedef bytes = []byte
+
+def first block: bytes
+
+// Statistics
+public def total allocated : size
+public def current allocated : size
+public def max allocated : size
+
+///////////////////////////////////////////////////////////////////////////////
+// Macros & Constants
+///////////////////////////////////////////////////////////////////////////////
+
+private struct mem head
+	next: bytes
+	prev: bytes
+	size: size
+end
+
+equ head size = sizeof (local mem head)
+equ next(base:bytes) = next ((base-head size): mem head)
+equ prev(base:bytes) = prev ((base-head size): mem head)
+equ size(base:bytes) = size ((base-head size): mem head)
+
+//-----------------------------------------------------------------------------
+// Allocate memory
+//-----------------------------------------------------------------------------
+public func allocate memory (size: size)
+
+	def next block = first block
+	first block = malloc(size + head size):bytes + head size
+	next (first block) = next block
+	prev (first block) = nil
+	size (first block) = size
+	
+	if not nil (next block)
+		prev (next block) = first block
+	end
+	
+	// statistics
+	total allocated += size
+	current allocated += size
+	if current allocated > max allocated 
+		max allocated = current allocated
+	end
+	
+	return first block
+end
+
+//-----------------------------------------------------------------------------
+// Free a memory block
+//-----------------------------------------------------------------------------
+public func free memory (base: mem)
+
+	def p = prev (base:bytes)
+	def n = next (base:bytes)
+	
+	if not nil (p)
+		next (p) = n
+	end
+	
+	if not nil (n)
+		prev (n) = p
+	end
+	
+	if first block == base 
+		first block = n
+	end
+	
+	// statistics
+	current allocated -= size (base:bytes)
+
+end
+
+///////////////////////////////////////////////////////////////////////////////
+// Initialize release
+///////////////////////////////////////////////////////////////////////////////
+
+//-----------------------------------------------------------------------------
+// Initialize
+//-----------------------------------------------------------------------------
+public func initialize allocator
+
+	first block = nil
+	total allocated = 0
+	max allocated = 0
+
+end
+
+//-----------------------------------------------------------------------------
+// Release
+//-----------------------------------------------------------------------------
+public func release allocator
+
+	def block = first block
+	while not nil (block)
+
+		def next = next (block)
+		free (block - head size)
+		block = next
+	end
+
+end
+

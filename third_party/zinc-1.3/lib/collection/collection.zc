@@ -1,0 +1,154 @@
+///////////////////////////////////////////////////////////////////////////////
+// collection - linked list of elements
+///////////////////////////////////////////////////////////////////////////////
+
+
+///////////////////////////////////////////////////////////////////////////////
+// Element of a collection
+///////////////////////////////////////////////////////////////////////////////
+
+public struct element
+
+	next sibling: element
+
+end
+
+public func append(e1: element, e2: element)
+
+	next sibling (e1) = e2
+
+end
+
+public func number of elements(e1: element)
+
+	def e = e1
+	def size = 0
+	while not nil (e)
+		e = next sibling (e)
+		++size
+	end
+	return size
+
+end
+
+//-----------------------------------------------------------------------------
+// Enumerating
+//-----------------------------------------------------------------------------
+public equ each (item: element)
+	def e = item
+	while not nil (e)
+		yield (e)
+		e = next sibling (e)
+	end
+end
+
+
+///////////////////////////////////////////////////////////////////////////////
+// Collection of elements
+//
+// first (c)
+// last (c)
+// append (c, e)
+// size (c)
+// is empty (c)
+// not empty (c)
+// do (c)
+//
+// Full sub-classing:
+//   equ first (c)
+//   equ last (c)
+//   equ each (c)
+// Note: an equ does not generate code
+//
+///////////////////////////////////////////////////////////////////////////////
+
+public struct collection
+
+	first: element
+	last: element
+
+end
+
+//-----------------------------------------------------------------------------
+// A global empty collection (must not be modified !)
+//-----------------------------------------------------------------------------
+public def empty collection := const collection (nil, nil)
+
+//-----------------------------------------------------------------------------
+// Append an element
+//-----------------------------------------------------------------------------
+public func append (c: collection, e: element)
+
+	if not nil (last(c))
+		next sibling (last (c)) = e
+	end
+	
+	last (c) = e
+	
+	if is nil (first (c)) 
+		first (c) = e
+	end
+	
+	// the next is set when inserting in collection
+	next sibling (e) = nil
+
+end
+
+//-----------------------------------------------------------------------------
+// Append an element
+//-----------------------------------------------------------------------------
+public func add first (c: collection, e: element)
+
+	next sibling (e) = first (c)
+	first (c) = e
+		
+	if is nil (last(c))
+		last (c) = e
+	end
+	
+end
+
+//-----------------------------------------------------------------------------
+// Compute size
+//-----------------------------------------------------------------------------
+public func size (c: collection)
+
+	def size = 0
+	def e = first (c)
+	while not nil (e)
+		e = next sibling (e)
+		++ size
+	end
+	return size
+
+end
+
+//-----------------------------------------------------------------------------
+// Testing
+//-----------------------------------------------------------------------------
+public equ is empty (c: collection) = is nil (first (c))
+public equ not empty (c: collection) = not nil (first (c))
+
+//-----------------------------------------------------------------------------
+// Enumerating
+//-----------------------------------------------------------------------------
+public equ each (c: collection)
+	def e = first (c)
+	while not nil (e)
+		yield (e)
+		e = next sibling (e)
+	end
+end
+
+//-----------------------------------------------------------------------------
+// Initialize
+//-----------------------------------------------------------------------------
+public equ collection (c: collection) = initialize (c)
+
+public func initialize (c: collection)
+	
+	first (c) = nil
+	last (c) = nil
+
+end
+

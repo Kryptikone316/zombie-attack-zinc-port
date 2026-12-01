@@ -1,0 +1,5 @@
+//[c]
+//[c]x86-32: Pointers are 32bit long
+//[c]
+public equ size of pointer = 4
+

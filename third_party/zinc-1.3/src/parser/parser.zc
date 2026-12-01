@@ -1,0 +1,3057 @@
+//[c]parser - builds a parse tree from the token stream
+//[c]
+//[c]Zinc - Compiler for the zinc programming language
+//[c]Copyright (C) 2005-08 Marc Kerbiquet
+//[c]
+//[c]This program is free software; you can redistribute it and/or modify
+//[c]it under the terms of the GNU General Public License as published by
+//[c]the Free Software Foundation; either version 2 of the License, or
+//[c](at your option) any later version.
+//[c]
+//[c]This program is distributed in the hope that it will be useful,
+//[c]but WITHOUT ANY WARRANTY; without even the implied warranty of
+//[c]MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//[c]GNU General Public License for more details.
+//[c]
+//[c]You should have received a copy of the GNU General Public License
+//[c]along with this program; if not, write to the Free Software
+//[c]Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+//[c]
+import "base/types"
+import "text/string"
+import "text/string-buffer"
+import "collection/collection"
+import "collection/dictionary"
+import "bundle/memory-bundle"
+import "bundle/string-bundle"
+
+import "libc/io"
+
+import "lexer/token"
+import "lexer/lexer"
+
+import "operators"
+
+//[of]:constants
+//[c]Messages
+//[c]
+//[c]	#k token
+//[c]
+def error syntax error = 
+	"Syntax Error: Expecting #k but found #k"
+
+def error token unexpected = 
+	"#k unexpected"
+//[c]
+public enum node code
+
+	// when a discriminant code is not required
+	// this type can be used instead
+	nc default
+
+	nc enumeration definition
+	nc redirect definition
+	nc structure definition
+	nc function definition
+	nc variable definition
+	nc equate definition
+	nc iterator definition
+	nc section // public or private section
+	nc extern
+
+	nc id
+	nc string
+	nc wstring
+	nc char
+	nc wchar
+	nc integer
+	nc pointer
+	nc array
+	nc function type
+	nc initializer
+
+	nc return
+	nc if
+	nc while
+	nc repeat
+	nc switch
+	nc function reference
+	nc sizeof
+	nc definition
+	nc iterator
+	nc yield
+	nc cast
+	nc invoke
+	nc cond
+
+end
+//[c]
+public enum expose mode
+	expose default
+	expose public
+	expose private
+end
+//[cf]
+//[of]:structures
+//[of]:parser
+public struct parser : local token stream
+
+	// bundle to store the objects of the parse tree
+	bundle: memory bundle
+	
+	// the name of the file being processed
+	filename: string
+	
+	// number of errors in this module
+	number of errors: int
+
+end
+//[cf]
+//[of]:priorities
+struct priorities
+	left: int
+	right: int
+end
+//[cf]
+
+//[c]nodes
+//[c]
+//[of]:	node
+//[c]
+public struct node : local element
+	code: node code
+	line: int
+end
+//[c]
+//[cf]
+//[of]:	generic
+//[c]
+public struct string node : local node
+	value: string
+end
+//[c]
+public struct long node : local node
+	value: dword
+end
+//[c]
+public struct unary node : local node
+	value 1: object
+end
+//[c]
+public struct binary node : local node
+	value 1: object
+	value 2: object
+end
+//[c]
+public struct ternary node : local node
+	value 1: object
+	value 2: object
+	value 3: object
+end
+//[c]
+//[cf]
+//[of]:	directives
+//[c]
+public struct directive node : local binary node; end
+public equ name (n: directive node) = value 1 (n) : string
+public equ value (n:  directive node) = value 2 (n) : string
+//[c]
+public struct collection of directives : local collection; end
+public equ each (c: collection of directives)
+	each (super (c)) ? e
+		equ d = e : directive node
+		yield (name (d), value (d))
+	end
+end
+//[cf]
+
+//[of]:	structure
+//[c]
+public struct structure node : local node
+	is union: bool
+	directives: collection of directives
+	name: string
+	parent: node
+	attributes: collection
+end
+//[c]
+public struct attribute node : local node
+	name: string
+	type: node
+	mode: expose mode
+end
+//[c]
+//[cf]
+//[of]:	function
+//[c]
+public struct function node : local node
+	directives : collection of directives
+	name: string
+	arguments: collection
+	returned type: node
+	body: collection
+end
+//[cf]
+//[of]:	variable
+//[c]
+public struct variable node : local node
+	directives : collection of directives
+	name: string
+	type: node
+	initial value: node
+	reference: node
+	is import: bool
+end
+//[cf]
+//[of]:	equate
+//[c]
+public struct equate node : local node
+	name: string
+	arguments: collection
+	value: node
+	global: bool
+end
+//[cf]
+//[of]:	iterator
+//[c]
+public struct iterator node : local node
+	name: string
+	arguments: collection
+	body: collection
+	global: bool
+end
+//[cf]
+//[of]:	section
+//[c]
+public struct section node : local node
+	directives: collection of directives
+	mode: expose mode
+	content: collection
+end
+//[cf]
+
+//[of]:	definition
+//[c]
+public struct definition node : local binary node; end
+public equ name (n: definition node) = value 1 (n) : string
+public equ arguments (n: definition node) = value 2 (n) : collection
+//[cf]
+//[of]:	iterator call
+//[c]
+public struct iterator call node : local ternary node; end
+public equ expression (n: iterator call node) = value 1 (n) : node
+public equ parameters (n: iterator call node) = value 2 (n) : collection
+public equ block (n: iterator call node) = value 3 (n) : collection
+//[cf]
+//[of]:	return
+//[c]
+public struct returned node : local unary node; end
+public equ expression (n: returned node) = value 1 (n) : node
+//[cf]
+//[of]:	if / while / repeat
+//[c]
+public struct rule node : local binary node; end
+public equ condition (n: rule node) = value 1 (n) : node
+public equ block (n: rule node) = value 2 (n) : collection
+//[c]
+public struct loop node : local unary node; end
+public equ block (n: loop node) = value 1 (n) : collection
+//[c]
+public struct collection of rule nodes : local collection; end
+public equ each (c: collection of rule nodes)
+	each (super (c)) ? n
+		def condition = condition (n : rule node)
+		def block = block (n : rule node)
+		yield (condition, block)
+	end
+end
+//[c]
+public struct condition node : local unary node; end
+public equ rules (n: condition node) = value 1 (n) : collection of rule nodes
+//[cf]
+//[of]:	switch
+//[c]
+public struct collection of values : local collection; end
+public equ each (c: collection of values)
+	each (super (c)) ? n
+		yield (n: node)
+	end
+end
+//[c]
+public struct selector node : local binary node; end
+public equ values (n: selector node) = value 1 (n) : collection of values
+public equ block (n: selector node) = value 2 (n) : collection
+//[c]
+public struct collection of selectors : local collection; end
+public equ each (c: collection of selectors)
+	each (super (c)) ? n
+		def values = values (n: selector node)
+		def block = block (n: selector node)
+		yield (values, block)
+	end
+end
+//[c]
+public struct selectors node : local binary node; end
+public equ expression (n: selectors node) = value 1 (n) : node
+public equ selectors (n: selectors node) = value 2 (n) : collection of selectors
+//[cf]
+//[of]:	function reference
+//[c]
+public struct function reference node : local binary node; end
+public equ name (n: function reference node) = value 1 (n) : string
+public equ arguments (n: function reference node) = value 2 (n) : collection
+//[cf]
+//[of]:	sizeof
+//[c]
+public struct size node : local unary node; end
+public equ type (n: size node) = value 1 (n) : node
+//[cf]
+//[of]:	initializer
+//[c]
+public struct initializer node : local binary node; end
+public equ type (n: initializer node) = value 1 (n) : node
+public equ arguments (n: initializer node) = value 2 (n) : collection
+//[cf]
+//[of]:	cast
+//[c]
+public struct cast node : local binary node; end
+public equ expression (n: cast node) = value 1 (n) : node
+public equ type (n: cast node) = value 2 (n) : node
+//[cf]
+//[of]:	invoke
+//[c]
+public struct invoke node : local binary node; end
+public equ expression (n: invoke node) = value 1 (n) : node
+public equ arguments (n: invoke node) = value 2 (n) : collection
+//[cf]
+//[of]:	cond
+//[c]
+public struct cond node : local ternary node; end
+public equ condition (n: cond node) = value 1 (n) : node
+public equ yes value (n: cond node) = value 2 (n) : node
+public equ no value (n: cond node) = value 3 (n) : node
+//[cf]
+//[of]:	assign
+//[c]
+public struct assign node : local binary node; end
+public equ left value (n: assign node) = value 1 (n) : node
+public equ expression (n: assign node) = value 2 (n) : node
+//[cf]
+//[cf]
+
+//[of]:initialize - release
+//[of]:run
+//[c]DESCRIPTION
+//[c]	Convert the source code into a parse tree.
+//[c]
+//[c]ARGUMENTS
+//[c]	string bundle
+//[c]		The memory bundle to store all the strings.
+//[c]		The strings are store with a longer lifetime than the parse tree
+//[c]		objects except strings.
+//[c]	tree bundle
+//[c]		The memory bundle to store the parse tree and all attached
+//[c]		objects but strings.
+//[c]	filename
+//[c]		The name of the file to process
+//[c]	source
+//[c]		The source code of the file to process
+//[c]		
+//[c]RETURN VALUE
+//[c]	Return the parse tree or nil if an error has occured.
+//[c]
+public func run (	string bundle	: memory bundle,
+	tree bundle	: memory bundle,
+	filename	: string,
+	source code	: string,
+	defines	: dictionary,
+	unicode	: bool)
+
+	def cc: local parser
+
+	bundle	(cc) = tree bundle
+	number of errors	(cc) = 0
+	filename	(cc) = filename
+	
+	// initialize token stream
+	initialize (super(cc), string bundle, source code, defines, unicode)
+	
+	def c = new collection (cc)
+	repeat
+		def e = get program element (cc, false)
+		if is nil (e)
+			break
+		end
+		
+		append (c, e)
+
+		def lexeme: local lexeme
+		def token = get token (cc, lexeme)
+		if unexpected (cc, token, lexeme, A BR)
+			break
+		end
+	end
+	
+	if number of errors (cc) == 0
+		return c
+	else
+		return nil
+	end
+
+end
+//[cf]
+//[cf]
+//[of]:syntax analyser
+//[of]:get end of line
+//[c]GET THE END OF LINE
+//[c]
+//[c]Returns a nil object if an error occurs, in such a case a message
+//[c]has been logged.
+//[c]
+func get end of line (cc: parser)
+
+	def lexeme: local lexeme
+	def token = get token (cc, lexeme)
+	if unexpected (cc, token, lexeme, A BR)
+		return nil
+	end
+	return 1:->void
+
+end
+//[cf]
+//[of]:get id
+//[c]GET AN IDENTIFIER
+//[c]
+//[c]Returns a nil object if an error occurs, in such a case a message
+//[c]has been logged.
+//[c]
+func get id (cc: parser)
+
+	def lexeme: local lexeme
+	def token = get token (cc, lexeme)
+	if unexpected (cc, token, lexeme, A ID)
+		return nil
+	end
+	return string value (lexeme)
+
+end
+//[cf]
+//[of]:get set of directives
+//[c]GET A SET OF DIRECTIVES
+//[c]
+//[c]	Returns nil if an error occurs.
+//[c]	If no directives are specified, an empty collection is returned.
+//[c]
+func get set of directives (cc: parser)
+
+	def lexeme: local lexeme
+	def token = peek token (cc)
+
+	if token <> A LBRAC
+	
+		return empty collection
+		
+	else
+		// skip token
+		get token (cc)
+		
+		
+		def directives = new collection (cc)
+
+		repeat
+			def ok = true
+			def name = get id (cc)
+			ok &= not nil (name)
+			ok &= expected (cc, A ASSIGN)
+			token = get token (cc, lexeme)
+			if  ok && token <> A STRING && token <> A WSTRING
+				syntax error (cc, token, lexeme)
+				ok = false
+			end
+			
+			if ok
+				def value = string value (lexeme)
+				def directive = new node (cc, name, value)
+				append (directives, directive)
+			end
+			
+			token = peek token (cc)
+			if token <> A COMMA
+				break
+			end
+			get token (cc)
+		end
+			
+		expected (cc, A RBRAC)
+			
+		return directives
+	end
+
+end
+//[cf]
+//[of]:get list of expressions
+//[c]GET A LIST OF EXPRESSION
+//[c]
+//[c]Returns a nil object if an error occurs, in such a case a message
+//[c]has been logged.
+//[c]
+//[c]list-of-expression:
+//[c]	expression 
+//[c]	list-of-expression "," expression
+//[c]
+func get list of expressions (cc: parser)
+
+	def expressions = new collection (cc)
+	
+	repeat
+
+		def e = get expression (cc, 0)
+		if is nil (e)
+			return nil
+		end
+		
+		append (expressions, e)
+	
+		def token = peek token (cc)
+		if token <> A COMMA
+			break
+		end
+	
+		// skip comma
+		get token (cc)
+	end
+
+	return expressions
+
+end
+//[cf]
+//[of]:get list of arguments
+//[c]GET A LIST OF EXPRESSION BETWEEN PARENTHESIS
+//[c]
+//[c]Returns a nil object if an error occurs, in such a case a message
+//[c]has been logged.
+//[c]
+//[c]list-of-arguments:
+//[c]	empty
+//[c]	"(" list-of-expression ")"
+//[c]
+func get list of arguments (cc: parser)
+
+	def token = peek token (cc)
+	
+	// function ?
+	if token == A LPAREN
+
+		// skip '('
+		get token (cc)
+	
+		// get the list of expressions
+		def arguments = get list of expressions (cc)
+		if is nil (arguments)
+			return nil
+		end
+		
+		// skip ')'
+		if  ~ expected (cc, A RPAREN)
+			return nil
+		end
+
+		return arguments
+	
+	else
+	
+		return new collection (cc)
+	
+	end
+
+end
+//[cf]
+//[of]:get sequence of instructions
+//[c]GET A SEQUENCE OF INSTRUCTIONS
+//[c]
+//[c]Returns a nil object if an error occurs, in such a case a message
+//[c]has been logged.
+//[c]
+//[c]sequence-of-instructions: 
+//[c]	instruction-list br end
+//[c]
+//[c]instruction-list:
+//[c]	expression 
+//[c]	instruction-list br expression
+//[c]
+func get sequence of instructions (cc: parser)
+
+	def block = new collection (cc)
+	repeat
+
+		def lexeme: local lexeme
+		def token = peek token (cc)
+		
+		if token == A END
+			get token (cc)
+			break
+		end
+		
+		def instr = get expression (cc, 0)
+		if is nil (instr)
+			return nil
+		end
+		
+		append (block, instr)
+		
+		if ~ expected (cc, A BR)
+			break
+		end
+	
+	end
+	
+	return block
+
+end
+//[cf]
+//[of]:get block
+//[c]GET A BLOCK
+//[c]
+//[c]Returns a nil object if an error occurs, in such a case a message
+//[c]has been logged.
+//[c]
+//[c]block: 
+//[c]	br sequence-of-instructions
+//[c]
+func get block (cc: parser)
+
+	if ~ expected (cc, A BR)
+		return nil
+	end
+	
+	return get sequence of instructions (cc)
+
+end
+//[cf]
+//[of]:get mini block
+//[c]GET A MINI BLOCK
+//[c]
+//[c]Returns a nil object if an error occurs, in such a case a message
+//[c]has been logged.
+//[c]
+func get mini block (cc: parser)
+
+	if ~expected (cc, A BR)
+		return nil
+	end
+
+	def block = new collection (cc)
+	
+	repeat
+
+		def lexeme: local lexeme
+		def token = peek token (cc)
+		
+		if(
+			token == A END || 
+			token == A ELSE || 
+			token == A ELSIF || 
+			token == A CASE )
+			break
+		end
+		
+		def instr = get expression (cc, 0)
+		if is nil (instr)
+			return nil
+		end
+
+		append (block, instr)
+		
+		if ~ expected (cc, A BR)
+			break
+		end
+	
+	end
+	
+	return block
+
+end
+//[cf]
+//[of]:get parameters
+//[c]GET A NAME + ARGUMENTS (after 'func' or 'equ')
+//[c]
+//[c]	Returns a nil object if an error occurs, in such a case a message
+//[c]	has been logged.
+//[c]
+public struct argument node : local ternary node; end
+public equ name (n: argument node) = value 1 (n) : string
+public equ type (n: argument node) = value 2 (n) : node
+public equ is return (n: argument node) = not nil (value 3 (n) : object)
+//[c]
+func get parameters (cc: parser, type only: bool)
+
+	def arguments = new collection (cc)
+	def lexeme: local lexeme
+	def token = peek token (cc)
+	if token == A LPAREN
+
+		get token (cc)
+		
+		repeat
+
+			def is return = nil: object // false
+			token = peek token (cc)
+			if token == A RETURN
+				is return = arguments: object // true
+				get token (cc)
+			end
+			
+			// read name
+			def name: string
+			def line : int
+			if type only
+				name = empty string
+				line = 0 // empty location
+			else
+				name = get id (cc)
+				if is nil (name)
+					return nil
+				end
+				line = line (cc)
+				if ~ expected (cc, A COLON) 
+					return nil
+				end
+			end
+
+			// read type			
+			def type = get type (cc)
+			if is nil (type)
+				return nil
+			end
+
+			// create argument
+			def argument = new node (cc, line, nc default, name, type, is return)
+			append (arguments, argument)
+			
+			// next
+			token = get token (cc, lexeme)
+			if token <> A COMMA
+				if unexpected (cc, token, lexeme, A RPAREN)
+					return nil
+				end
+				break
+			end
+		end
+
+	end
+
+	return arguments
+
+end
+//[cf]
+//[of]:get initializer
+//[c]GET AN INITIALIZER
+//[c]
+//[c]Returns a nil object if an error occurs, in such a case a message
+//[c]has been logged.
+//[c]
+func get initializer (cc: parser)
+
+	// retrieve the type
+	def type = get type (cc)
+	if is nil (type)
+		return nil
+	end
+
+	// get the list of expressions	
+	def arguments = get list of arguments (cc)
+	if is nil (arguments)
+		return nil
+	end
+
+	return new node (cc, nc initializer, type, arguments)
+
+end
+//[cf]
+
+//[of]:get enum content
+//[c]GET THE CONTENT OF AN ENUMERATION
+//[c]
+func get enum content (cc: parser)
+
+	def items = new collection (cc)
+
+	repeat
+
+		def lexeme: local lexeme
+		def token = get token (cc, lexeme)
+		if token==A ID
+
+			// read attribute name
+			def name = string value (lexeme)
+			
+			// value specified ?
+			def value = nil : node
+			token = peek token (cc)
+			if token == A ASSIGN
+				// skip '='
+				get token (cc)
+				
+				value = get expression (cc, 0)
+			end
+			
+			append (items, new node (cc, name, value))
+			
+			// read end-of line
+			if is nil (get end of line (cc))
+				return nil
+			end
+			
+		elsif token == A END
+
+			break
+
+		else
+			return syntax error (cc, token, lexeme)
+		end
+	end
+	
+	return items
+
+end
+//[cf]
+//[of]:get type
+//[c]GET A TYPE
+//[c]
+//[c]Returns a nil object if an error occurs, in such a case a message
+//[c]has been logged.
+//[c]
+public struct function type node : local binary node; end
+public equ types (n: function type node) = value 1 (n) : collection
+public equ returned type (n: function type node) = value 2 (n) : node
+//[c]
+func get type (cc: parser): node
+
+	def lexeme: local lexeme
+	def token = get token (cc, lexeme)
+
+	switch token
+//[c]
+//[of]:	case A LPAREN
+//[c]Open parenthesis
+//[c]
+	case A LPAREN
+
+		def type = get type (cc)
+		def rparen = expected (cc, A RPAREN)
+		if not nil (type) && ~ rparen
+			return nil
+		end
+		return type
+
+//[cf]
+//[of]:	case A ID
+//[c]- builtin types, 
+//[c]- typedefs, 
+//[c]- pointers to structures
+//[c]- structures
+//[c]- enums
+//[c]
+	case A ID
+
+		return new string (cc, nc id, string value (lexeme))
+
+//[cf]
+//[of]:	case A STRUCT, A UNION
+//[c]Anonymous structures and unions
+//[c]
+	case A STRUCT, A UNION
+
+		def is union = (token == A UNION)
+		return get struct definition (cc, is union, true, false)
+
+//[cf]
+//[of]:	case A ENUM
+//[c]Anonymous enum
+//[c]
+	case A ENUM
+
+		// the definition's location is the 'enum' token's location
+		def line = line (cc)
+
+		// Skip br
+		if ~ expected (cc, A BR)
+			return nil
+		end
+
+		// read the all items of the enum
+		def content = get enum content (cc)
+		if is nil (content)
+			return nil
+		end
+		
+		// About the name "<anonymous enum>":
+		// - the name will appear in error messages
+		// - the empty name is reserved (ancestor of all enums)
+		return new enumeration (cc, line, "<anonymous enum>", content)
+	
+//[cf]
+//[of]:	case A ARROW
+//[c]Pointer
+//[c]
+	case A ARROW
+
+		def target type = get type (cc)
+		if is nil (target type)
+			return nil
+		end
+		return new pointer (cc, target type)
+
+//[cf]
+//[of]:	case A LBRAC
+//[c]Array
+//[c]
+	case A LBRAC
+
+		def array size = nil : node
+		def is pointer: bool
+	
+		token = peek token (cc)
+		if token == A MUL
+		
+			is pointer = false
+			get token (cc)
+			token = peek token (cc)
+			
+		elsif token <> A RBRAC
+
+			array size = get expression (cc, 0)
+			if is nil (array size)
+				return nil
+			end
+			token = peek token (cc)
+			is pointer = false
+
+		else
+
+			is pointer = true
+		
+		end
+		
+		// expecting ']'
+		if  token <> A RBRAC
+			return syntax error (cc, token, lexeme)
+		end
+		
+		// skip ']'
+		get token (cc)
+		
+		// get array type
+		def array type = get type (cc)
+		if is nil (array type)
+			return nil
+		end
+
+		def type = new array (cc, array size, array type) : node
+		if is pointer
+			type = new pointer (cc, type)
+		end
+		return type
+
+//[cf]
+//[of]:	case A LBRACE
+//[c]Function reference
+//[c]
+	case A LBRACE
+
+		// Retrieve the arguments
+		def types = new collection (cc)
+		token = peek token (cc)
+		def ok = true
+		if token == A RBRACE
+			get token (cc, lexeme)
+		else
+			repeat
+				def argument type = get type (cc)
+				if is nil (argument type) 
+					ok = false
+				else
+					append (types, argument type)
+				end
+				
+				token = get token (cc, lexeme)
+				if token <> A COMMA
+					break
+				end
+			end
+		end
+			
+		// ok, but rbrace is missing
+		if ok && unexpected (cc, token, lexeme, A RBRACE) 
+			return nil
+		end
+		
+		// Retrieve the type of the function
+		def returned type = get type (cc)
+
+		// At least one invalid type ?
+		if ~ ok || is nil (returned type)
+			return nil
+		end
+		
+		// Create the function type
+		return new node (cc, nc function type, types, returned type)
+
+//[cf]
+//[c]
+	else
+		return syntax error (cc, token, lexeme)
+	end
+
+end
+//[cf]
+
+//[of]:get typedef definition
+//[c]GET A TYPDEF (after an 'typedef')
+//[c]
+//[c]Returns a nil object if an error occurs, in such a case a message
+//[c]has been logged.
+//[c]
+func get typedef definition (cc: parser)
+
+	def name = get id (cc)
+	if is nil (name)
+		return nil
+	end
+
+	// the definition's location is the id's location
+	def line = line (cc)
+
+	// skip '='
+	if ~ expected (cc, A ASSIGN)
+		return nil
+	end
+
+	// retrieve the type
+	def type = get type (cc)
+	if is nil (type)
+		return nil
+	end
+
+	// create the redirect
+	return new redirect (cc, line, name, type)
+
+end
+//[cf]
+//[of]:get enum definition
+//[c]GET AN ENUM DEFINITION (after 'enum')
+//[c]
+//[c]Returns a nil object if an error occurs, in such a case a message
+//[c]has been logged.
+//[c]
+//[c]enum-definition:
+//[c]	"enum" id br list-of-id br "end"
+//[c]
+//[c]list-of-id:
+//[c]	id br list-of-id
+//[c]	id
+//[c]
+func get enum definition (cc: parser, is import: bool)
+
+	// Retrieve the id
+	def name = get id (cc)
+	if is nil (name)
+		return nil
+	end
+	
+	// the definition's location is the id's location
+	def line = line (cc)
+
+	// get content
+	def content : collection
+	if is import
+		content = nil
+	elsif expected (cc, A BR)
+		content = get enum content (cc)
+		if is nil (content)
+			return nil
+		end
+	else
+		return nil
+	end
+
+	// create the enum definition
+	return new enumeration (cc, line, name, content)
+
+end
+//[cf]
+//[of]:get struct definition
+//[c]GET A STRUCTURE OR UNION DEFINITION (after 'struct' or 'union')
+//[c]
+//[c]Returns a nil object if an error occurs, in such a case a message
+//[c]has been logged.
+//[c]
+//[c]The method add the structure to the module.
+//[c]
+//[c]	structure-definition:
+//[c]		"struct" id parent-structure br list-of-attributes br "end"
+//[c]	
+//[c]	parent-structure:
+//[c]		""
+//[c]		: type
+//[c]
+func get struct definition (
+		cc: parser, 
+		is union: bool,
+		anonymous: bool,
+		is import: bool)
+
+	// Retrieve the directives
+	def directives = get set of directives (cc)
+	if is nil (directives)
+		return nil
+	end
+
+	// Retrieve the name of the structure
+	def name: string
+	if ~ anonymous
+		name = get id (cc)
+		if is nil (name)
+			return nil
+		end
+	else
+		name = empty string
+	end
+
+	// The location is the last read token:
+	// - the id if named
+	// - the 'struct' or 'union' keyword if anonymous
+	def line = line (cc)
+
+	// Retrieve the parent structure
+	def parent = nil : node
+	def token = peek token (cc)
+	if token == A COLON
+	
+		// skip colon
+		get token (cc)
+
+		// retrieve parent
+		parent = get type (cc)
+		if is nil (parent)
+			return nil
+		end
+
+	end
+//[c]
+//[of]:	Retrieve the attributes
+//[c]
+	def attributes = nil : collection
+
+	if ~ is import
+
+		if ~ expected (cc, A BR)
+			return nil
+		end
+
+		attributes = new collection (cc)
+		def global mode = expose default
+		repeat
+
+			def lexeme : local lexeme
+			token = get token (cc, lexeme)
+
+			// no more attributes ?
+			if token == A END
+				break
+			end
+
+			// get the expose mode
+			def local mode : expose mode
+			if token == A PUBLIC
+				local mode = expose public
+				token = get token (cc, lexeme)
+				if token == A BR
+					global mode = local mode
+					token = get token (cc, lexeme)
+				end
+			elsif token == A PRIVATE
+				local mode = expose private
+				token = get token (cc, lexeme)
+				if token == A BR
+					global mode = local mode
+					token = get token (cc, lexeme)
+				end
+			else
+				local mode = global mode
+			end
+
+			// read name				
+			if unexpected (cc, token, lexeme, A ID)
+				return nil
+			end
+			def attribute name = string value (lexeme)
+
+			// save location
+			def attribute line = line (cc)
+
+			// read separator
+			if ~ expected (cc, A COLON)
+				return nil
+			end
+
+			// read type
+			def attribute type = get type (cc)
+			if is nil (attribute type)
+				return nil
+			end
+
+			// read end-of-line
+			if is nil (get end of line (cc))
+				return nil
+			end
+				
+			// create the attribute
+			def attribute = new attribute (
+				cc, 
+				attribute line,
+				nc default,
+				attribute name, 
+				attribute type,
+				local mode)
+		
+			append (attributes, attribute)
+		end
+	
+	end
+
+//[cf]
+//[c]
+
+	// Create the structure
+	return new structure (
+			cc,
+			line,
+			is union, 
+			directives,
+			name, 
+			parent, 
+			attributes)
+
+end
+//[cf]
+//[of]:get function definition
+//[c]GET A FUNCTION DEFINITION (after 'func')
+//[c]
+//[c]	Returns a nil object if an error occurs, in such a case a message
+//[c]	has been logged.
+//[c]
+func get function definition (cc: parser, is import: bool)
+
+	// retrieve the directives
+	def directives = get set of directives (cc)
+	if is nil (directives)
+		return nil
+	end
+
+	// retrieve the name
+	def name = get id (cc)
+	if is nil (name)
+		return nil
+	end
+	def line = line (cc)
+
+	// retrieve the arguments
+	def arguments = get parameters (cc, is import)
+	if is nil (arguments)
+		return nil
+	end
+
+	// retrieve the return type
+	def lexeme: local lexeme
+	def token = peek token (cc)
+	def returned type = nil : node
+	if token == A COLON
+		get token (cc)
+		returned type = get type (cc)
+		if is nil (returned type)
+			return nil
+		end
+	end
+
+	// retrieve the body
+	def body = nil : collection
+	if ~ is import
+		body = get block (cc)
+		if is nil (body)
+			return nil
+		end
+	end
+
+	return new function (
+		cc,
+		line,
+		directives,
+		name, 
+		arguments,
+		returned type,
+		body)
+
+end
+//[c]
+//[cf]
+//[of]:get equate definition
+//[c]GET THE DEFINITION OF AN EQUATE (after an 'equ')
+//[c]
+//[c]Returns a nil object if an error occurs, in such a case a message
+//[c]has been logged.
+//[c]
+func get equate definition (cc: parser, is global: bool)
+
+	// retrieve the name
+	def name = get id (cc)
+	if is nil (name)
+		return nil
+	end
+	def line = line (cc)
+
+	// retrieve the arguments
+	def arguments = get parameters (cc, false)
+	if is nil (arguments)
+		return nil
+	end
+
+	// Skip '='
+	def lexeme: local lexeme
+	def token = get token(cc, lexeme)
+	if token == A ASSIGN
+
+		def value = get expression (cc, 0)
+		if is nil (value)
+			return nil
+		end
+
+		// create the equate
+		return new equate (cc, line, is global, name, arguments, value)
+
+	elsif token == A BR
+
+		def body = get sequence of instructions (cc)
+		if is nil (body)
+			return nil
+		end
+
+		// create the iterator		
+		return new iterator (cc, line, is global, name, arguments, body)
+
+	else
+
+		return syntax error (cc, token, lexeme)
+
+	end
+
+end
+//[cf]
+//[of]:get variable definition
+//[c]GET THE DEFINITION OF A VARIABLE (after a 'def')
+//[c]
+//[c]Returns a nil object if an error occurs, in such a case a message
+//[c]has been logged.
+//[c]
+//[c]The variable is added to the module or to the function
+//[c]depending on the scope.
+//[c]
+func get variable definition (cc: parser, is import: bool)
+
+	def initial value = nil : node
+	def reference = nil : node
+	def type = nil : node
+
+	// Retrieve the directives
+	def directives = get set of directives (cc)
+	if is nil (directives)
+		return nil
+	end
+
+	// Retrieve the name of the variable
+	def name = get id (cc)
+	if is nil (name)
+		return nil
+	end
+	def line = line (cc)
+	
+	// Retrieve the type
+	def lexeme: local lexeme
+	def token = get token (cc, lexeme)
+	if token == A COLON
+
+		type = get type (cc)
+		if is nil (type)
+			return nil
+		end
+
+	// Retrieve the expression to assign to the variable
+	elsif (token == A ASSIGN) && ~ is import
+
+		initial value = get expression (cc, 0)
+		if is nil (initial value)
+			return nil
+		end
+
+	// Retrieve the expression to assign to the variable
+	elsif (token == A ASSIGN DOT) && ~ is import
+
+		reference = get expression (cc, 0)
+		if is nil (reference)
+			return nil
+		end
+				
+	// Invalid token
+	else
+		return syntax error (cc, token, lexeme)
+	end
+
+	// Create the variable
+	return new variable (
+		cc, 
+		line, 
+		directives,
+		name, 
+		type, 
+		initial value, 
+		reference, 
+		is import)
+
+end
+//[cf]
+
+//[of]:get condition
+//[c]
+equ get condition (cc: parser) = 
+	
+	get expression (cc, 0)
+
+//[cf]
+//[of]:get expression
+//[c]
+equ get expression (cc: parser) = 
+	
+	get expression (cc, 0)
+
+//[cf]
+//[of]:get expression
+//[c]GET AN EXPRESSION
+//[c]
+//[c]Returns a nil expression if an error occurs, in such a case a message
+//[c]has been logged.
+//[c]
+func get expression (cc: parser, current priority: int) : node
+
+	def e = nil: node
+	def lexeme: local lexeme
+	def token = get token (cc, lexeme)
+
+	switch token
+
+//[of]:	case A RETURN
+//[c]
+	case A RETURN
+
+		def value = nil : node
+
+		if peek token (cc) <> A BR
+			value = get expression (cc)
+			if is nil (value)
+				return nil
+			end
+		end
+		
+		e = new node (cc, nc return, value)
+
+//[cf]
+//[of]:	case A IF
+//[c]
+	case A IF
+
+		// list of conditions/actions
+		def lc = new collection (cc)
+		
+		// get the first condition/action
+		def condition = get condition (cc)
+		if is nil (condition)
+			return nil
+		end
+		def block = get mini block (cc)
+		if is nil (block)
+			return nil
+		end
+		append (lc, new node (cc, nc default, condition, block))
+
+		def no else block = true
+		repeat
+
+			token = get token (cc, lexeme)
+			
+			// get the next condition/action
+			if token == A ELSIF && no else block
+
+				condition = get condition (cc)
+				if is nil (condition)
+					return nil
+				end
+				block = get mini block (cc)
+				if is nil (block)
+					return nil
+				end
+				append (lc, new node (cc, nc default, condition, block))
+			
+			// get the default action
+			elsif token == A ELSE
+
+				block = get mini block (cc)
+				if is nil (block)
+					return nil
+				end
+				append (lc, new node (cc, nc default, nil, block))
+
+				no else block = false
+
+			elsif token == A END
+				break
+			else
+				return syntax error (cc, token, lexeme)
+			end
+		
+		end
+		
+		e = new node (cc, nc if, lc)
+//[cf]
+//[of]:	case A WHILE
+//[c]
+	case A WHILE
+
+		def condition = get condition (cc)
+		if is nil (condition)
+			return nil
+		end
+		
+		def block = get block (cc)
+		if is nil (block)
+			return nil
+		end
+		
+		e = new node (cc, nc while, condition, block)
+
+//[cf]
+//[of]:	case A REPEAT
+//[c]
+	case A REPEAT
+
+		def block = get block (cc)
+		if is nil (block)
+			return nil
+		end
+		
+		e = new node (cc, nc repeat, block)
+
+//[cf]
+//[of]:	case A SWITCH
+//[c]
+	case A SWITCH
+
+		def value = get expression (cc)
+		if is nil (value)
+			return nil
+		end
+
+		if ~ expected (cc, A BR)
+			return nil
+		end
+
+		def selectors = new collection (cc)
+
+		def no else block = true
+		
+		repeat
+
+			token = get token (cc, lexeme)
+			if token == A CASE && no else block
+
+				// get constants
+				def cl = new collection (cc)
+				repeat
+					def ce = get expression (cc)
+					if is nil (ce)
+						return nil
+					end
+					append (cl, ce)
+
+					if peek token (cc) <> A COMMA
+						break
+					end
+					token = get token (cc, lexeme)
+				end
+			
+				// get block
+				def block = get mini block (cc)
+				if is nil (block)
+					return nil
+				end
+			
+				append (selectors, new node (cc, cl, block))
+
+			elsif token == A ELSE && no else block
+
+				def block = get mini block (cc)
+				if is nil (block)
+					return nil
+				end
+				append (selectors, new node (cc, nil, block))
+
+			elsif token == A END
+				break
+			else
+				return syntax error (cc, token, lexeme)
+			end
+		end
+		
+		e = new node (cc, nc switch, value, selectors)
+//[cf]
+//[of]:	case A DEF
+//[c]
+	case A DEF
+
+		e = get variable definition (cc, false)
+		if is nil (e)
+			return nil
+		end
+
+//[cf]
+//[of]:	case A EQU
+//[c]
+	case A EQU
+
+		e = get equate definition (cc, false)
+		if is nil (e)
+			return nil
+		end
+//[cf]
+//[of]:	case A TYPEDEF
+//[c]
+	case A TYPEDEF
+
+		e = get typedef definition (cc)
+		if is nil (e)
+			return nil
+		end
+
+//[cf]
+//[of]:	case A LPAREN
+//[c]Open parenthesis
+//[c]
+	case A LPAREN
+
+		e = get expression (cc)
+		if not nil (e) && ~ expected (cc, A RPAREN)
+			return nil
+		end
+
+//[cf]
+
+//[of]:	case A INTEGER
+//[c]
+	case A INTEGER
+		e = new long (cc, nc integer, long value (lexeme))
+
+//[cf]
+//[of]:	case A STRING
+	case A STRING
+	
+		def string = string value (lexeme)
+		
+		token = peek token (cc)
+		if token == A STRING
+			def sb = string buffer
+			sb << string
+			while token == A STRING
+				get token (cc, lexeme)
+				sb << string value (lexeme)
+				token = peek token (cc)
+			end
+			string = new string (bundle (super (cc)), as string (sb))
+			release (sb)
+		end
+
+		e = new string (cc, nc string, string)
+//[cf]
+//[of]:	case A WSTRING
+	case A WSTRING
+	
+		def string = string value (lexeme)
+		
+		token = peek token (cc)
+		if token == A WSTRING
+			def sb = string buffer
+			sb << string
+			while token == A WSTRING
+				get token (cc, lexeme)
+				sb << string value (lexeme)
+				token = peek token (cc)
+			end
+			string = new string (bundle (super (cc)), as string (sb))
+			release (sb)
+		end
+
+		e = new string (cc, nc wstring, string)
+//[cf]
+//[of]:	case A CHAR
+	case A CHAR
+		e = new long (cc, nc char, long value (lexeme))
+
+//[cf]
+//[of]:	case A WCHAR
+	case A WCHAR
+		e = new long (cc, nc wchar, long value (lexeme))
+
+//[cf]
+
+//[of]:	case A XOR
+//[c]Function reference
+//[c]
+	case A XOR
+
+		// retrieve the name
+		def name = get id (cc)
+		if is nil (name)
+			return nil
+		end
+	
+		// retrieve the arguments
+		def arguments = get parameters (cc, true)
+		if is nil (arguments)
+			return nil
+		end
+
+		e = new node (cc, nc function reference, name, arguments)
+
+//[cf]
+//[of]:	case A SIZEOF
+//[c]
+	case A SIZEOF
+
+		def type = get type (cc)
+		if is nil (type)
+			return nil
+		end
+		
+		e = new node (cc, nc sizeof, type)
+
+//[cf]
+//[of]:	case A ID
+//[c]
+	case A ID
+
+		def name = string value (lexeme)
+	
+		def arguments = get list of arguments (cc)
+		if is nil (arguments)
+			return nil
+		end
+	
+		if is equal (name, "yield")
+			e = new node (cc, nc yield, name, arguments)
+		else
+			e = new node (cc, nc definition, name, arguments)
+		end
+
+//[cf]
+//[of]:	case A CONST
+//[c]Initializer
+//[c]
+	case A CONST
+	
+		e = get initializer (cc)
+		if is nil (e)
+			return nil
+		end
+
+//[cf]
+//[of]:	case A ADD, A SUB, A NOT, A INC, A DEC
+//[c]Prefix operator
+//[c]
+	case A ADD, A SUB, A NOT, A INC, A DEC
+	
+		def p: [1] int
+		def name = prefix params (token, p)
+		def arg = get expression (cc, p[])
+		if is nil (arg)
+			return nil
+		end
+
+		def arguments = new collection (cc)
+		append (arguments, arg)
+
+		e = new node (cc, nc definition, name, arguments)
+
+//[cf]
+
+	else
+		return syntax error (cc, token, lexeme)
+	end
+//[c]
+//[c]Now, we have a valid expression
+//[c]the next token must be checked (for recursive productions):
+//[c]E -> E op
+//[c]E -> E op ...
+//[c]
+	repeat
+		def op = peek token (cc)
+		switch op
+
+//[of]:		binary operators
+//[c]
+	case A ASSIGN ADD,
+		A ASSIGN SUB,
+		A ASSIGN MUL,
+		A ASSIGN DIV,
+		A ASSIGN MOD,
+		A ASSIGN SHL,
+		A ASSIGN SHR,
+		A ASSIGN AND,
+		A ASSIGN OR ,
+		A ASSIGN XOR,
+		A ASSIGN,
+	
+		A ADD, 
+		A SUB, 
+		A MUL, 
+		A DIV, 
+		A MOD, 
+		A SHL, 
+		A SHR, 
+	
+		A EQ,
+		A NE,
+		A LE,
+		A LT,
+		A GE,
+		A GT,
+	
+		A AND,
+		A OR,
+		A XOR,
+		A ANDAND,
+		A OROR
+
+		def priorities: local priorities
+		def name = operator params (op, priorities)
+		
+		// Compare the precedence of operators
+		// The next operator is ignored if the previous one has
+		// a greater priority.
+		if current priority >= left (priorities)
+			return e
+		end
+		
+		// Skip the operator
+		get token (cc)
+		
+		// Get the next expression
+		// exit if the expression is not valid
+		def e2 = get expression (cc, right (priorities))
+		if is nil (e2)
+			return nil
+		end
+		
+		// build the list of expressions
+		def arguments = new collection (cc)
+		append (arguments, e)
+		append (arguments, e2)
+		e = new node (cc, nc definition, name, arguments)
+
+//[cf]
+//[of]:		postfixed unary operators
+//[c]
+	case A DEC, A INC, A ASSIGN NOT, A ASSIGN NEG
+
+		def left priority: [1] int
+		def name = postfix params (op, left priority)
+	
+		// Compare the precedence of operators
+		// The next operator is ignored if the previous one has
+		// a greater priority.
+		if current priority >= left priority[]
+			 return e
+		end
+		
+		// Skip the operator
+		get token (cc)
+		
+		// build the composite expression
+		def arguments = new collection (cc)
+		append (arguments, e)
+		e = new node  (cc, nc definition, name, arguments)
+
+//[cf]
+
+//[of]:		case A COLON
+//[c]Cast
+//[c]
+	case A COLON
+
+		// Compare the precedence of operators
+		// The next operator is ignored if the previous one has
+		// a greater priority.
+		if current priority >= 28 
+			return e
+		end
+	
+		// Skip the operator
+		get token (cc)
+	
+		// Get the type
+		def type = get type (cc)
+		if is nil (type)
+			return nil
+		end
+		
+		e = new node (cc, nc cast, e, type)
+
+//[cf]
+//[of]:		case A LBRAC
+//[c]Square brackets
+//[c]
+	case A LBRAC
+
+		def left priority: [1] int
+		def name = postfix params (op, left priority)
+	
+		// Compare the precedence of operators
+		// The next operator is ignored if the previous one has
+		// a greater priority.
+		if current priority >= left priority[]
+			return e
+		end
+	
+		// Skip the '['
+		get token (cc)
+	
+		// Get argument list
+		def arguments : collection
+		if peek token (cc) <> A RBRAC
+			arguments = get list of expressions (cc)
+			if is nil (arguments)
+				return nil
+			end
+		else
+			arguments = new collection (cc)
+		end
+
+		// Get close bracket
+		if ~ expected (cc, A RBRAC)
+			return nil
+		end
+		
+		// insert the expression at the head of the list
+		add first (arguments, e)
+			
+		// create the composite expression
+		e = new node (cc, nc definition, name, arguments)
+
+//[cf]
+//[of]:		case A LBRACE
+//[c]Invoke a function
+//[c]
+	case A LBRACE
+
+		def left priority = 32
+		
+		// Compare the precedence of operators
+		// The next operator is ignored if the previous one has
+		// a greater priority.
+		if current priority >= left priority
+			return e
+		end
+		
+		// skip '{'
+		get token (cc)
+		
+		// Get argument list
+		def arguments: collection
+		if peek token (cc) <> A RBRACE
+			arguments = get list of expressions (cc)
+			if is nil (arguments)
+				return nil
+			end
+		else
+			arguments = new collection (cc)
+		end
+	
+		// Get closing brace
+		if ~ expected (cc, A RBRACE)
+			return nil
+		end
+			
+		e = new node (cc, nc invoke, e, arguments)
+		
+//[cf]
+//[of]:		case A ARROW
+//[c]Conditional operator (->)
+//[c]
+	case A ARROW
+	
+		equ left priority = 2
+		equ right priority = 0
+
+		// Compare the precedence of operators
+		// The next operator is ignored if the previous one has
+		// a greater priority.
+		if current priority >= left priority
+			return e
+		end
+		
+		// Skip the operator
+		get token (cc)
+
+		// Get elements from the input token stream
+		def e2 = get expression (cc, right priority)
+		if is nil (e2)
+			return nil
+		end
+
+		if ~ expected(cc, A COMMA)
+			return nil
+		end
+		
+		def e3 = get expression (cc, right priority)
+		if is nil (e3)
+			return nil
+		end
+
+		e = new node (cc, nc cond, e, e2, e3)
+
+//[cf]
+//[of]:		case A DOT
+//[c]
+	case A DOT
+
+		def left priority = 32
+		
+		// Compare the precedence of operators
+		// The next operator is ignored if the previous one has
+		// a greater priority.
+		if current priority >= left priority
+			return e
+		end
+		
+		// skip '.'
+		get token (cc)
+		
+		def name = get id (cc)
+		if is nil (name)
+			return nil
+		end
+
+		def arguments = get list of arguments(cc)
+		if is nil (arguments)
+			return nil
+		end
+
+		add first (arguments, e)
+		
+		e = new node (cc, nc definition, name, arguments)
+	
+//[cf]
+//[of]:		case A QUESTION
+//[c]
+	case A QUESTION
+
+		// skip '?'
+		get token (cc)
+
+		def parameters = new collection (cc)
+		if peek token (cc) == A ID
+			repeat
+	
+				def arg name = get id (cc)
+				if is nil (arg name)
+					return nil
+				end
+			
+				append (parameters, new string (cc, nc default, arg name))
+	
+				if peek token (cc) <> A COMMA
+					break
+				end
+			
+				// skip comma
+				get token (cc)
+			end
+		end
+
+		def block = get block (cc)
+		if is nil (block)
+			return nil
+		end
+		
+		e = new node (cc, nc iterator, e, parameters, block)
+	
+//[cf]
+
+		else
+			// No operator: return the expression
+			return e
+		end
+	end
+	return e
+
+end
+//[cf]
+//[of]:get program element
+//[c]GET A PROGRAM ELEMENT
+//[c]
+//[c]Sub-functions:
+//[of]:get import (cc)
+//[c]GET IMPORT
+//[c]
+//[c]	Returns a nil object if an error occurs, in such a case a message
+//[c]	has been logged.
+//[c]
+func get import (cc: parser)
+
+	def value: node
+	def lexeme: local lexeme
+	def token = get token (cc, lexeme)
+
+	switch token 
+	case A STRING, A WSTRING
+		return new string (cc, nc extern, string value (lexeme))
+	case A STRUCT
+		return get struct definition (cc, false, false, true)
+	case A UNION
+		return get struct definition (cc, true, false, true)
+	case A ENUM
+		return get enum definition (cc, true)
+	case A FUNC
+		return get function definition (cc, true)
+	case A DEF
+		return get variable definition (cc, true)
+	else
+		return syntax error (cc, token, lexeme)
+	end
+
+end
+//[cf]
+//[of]:get section (cc, expose mode)
+//[c]GET A SECTION
+//[c]
+//[c]Returns a nil object if an error occurs, in such a case a message
+//[c]has been logged.
+//[c]
+//[c]expose-prefix:
+//[c]	"public"
+//[c]	"private"
+//[c]
+//[c]section: 
+//[c]	expose-prefix program-element
+//[c]	expose-prefix br (program-element br)* "end"
+//[c]
+func get section (cc: parser, mode: expose mode) : node
+
+	def directives = get set of directives (cc)
+	if is nil (directives)
+		return nil
+	end
+
+	def content = new collection (cc)
+
+	def lexeme: local lexeme
+	def token = peek token (cc)
+
+	if token <> A BR
+
+		def e = get program element (cc, false)
+		if is nil (e)
+			return nil
+		end
+		append (content, e)
+
+	else
+
+		// skip br
+		get token (cc)
+		
+		repeat
+
+			def e = get program element (cc, true)
+			if is nil (e)
+				break
+			end
+			append (content, e)
+		
+			if ~ expected (cc, A BR)
+				break
+			end
+		
+		end
+	
+	end
+	
+	return new section (cc, mode, content, directives)
+
+end
+//[cf]
+
+func get program element (cc: parser, accepts end: bool)
+
+	def lexeme: local lexeme
+	def token = get token (cc, lexeme)
+
+	switch token
+//[of]:	case A STRUCT
+//[c]
+	case A STRUCT
+
+		return get struct definition (cc, false, false, false)
+
+//[cf]
+//[of]:	case A UNION
+//[c]
+	case A UNION
+
+		return get struct definition (cc, true, false, false)
+
+//[cf]
+//[of]:	case A ENUM
+//[c]
+	case A ENUM
+
+		return  get enum definition (cc, false)
+
+//[cf]
+//[of]:	case A TYPEDEF
+//[c]
+	case A TYPEDEF
+
+		return get typedef definition (cc)
+
+//[cf]
+//[of]:	case A FUNC
+//[c]
+	case A FUNC
+
+		return get function definition (cc, false)
+
+//[cf]
+//[of]:	case A DEF
+//[c]
+	case A DEF
+
+		return get variable definition (cc, false)
+
+//[cf]
+//[of]:	case A EQU
+//[c]
+	case A EQU
+
+		return get equate definition (cc, true)
+
+//[cf]
+
+//[of]:	case A PUBLIC
+//[c]
+	case A PUBLIC
+	
+		return get section (cc, expose public)
+	
+//[cf]
+//[of]:	case A PRIVATE
+//[c]
+	case A PRIVATE
+
+		return get section (cc, expose private)
+	
+//[cf]
+//[of]:	case A IMPORT
+//[c]
+	case A IMPORT
+
+		return get import (cc)
+
+//[cf]
+//[of]:	case A EOF
+//[c]
+	case A EOF
+
+		return nil
+
+//[cf]
+//[of]:	case A END
+//[c]
+	case A END
+
+		if accepts end
+			return nil
+		else
+			return syntax error (cc, token, lexeme)
+		end
+
+//[cf]
+	else
+		return syntax error (cc, token, lexeme)
+	end
+
+end
+//[cf]
+//[cf]
+//[of]:functions to create the parse tree
+//[of]:new collection
+private func new collection (cc: parser)
+
+	def c = allocate (bundle (cc), sizeof local collection) : collection
+	initialize (c)
+	return c
+
+end
+//[cf]
+
+//[of]:new node (code, size)
+private func new node (cc: parser, code: node code, size: dword)
+
+	def n = allocate (bundle (cc), size) : node
+	code (n) = code
+	line (n) = line (cc)
+	return n
+
+end
+//[cf]
+//[of]:new node (size)
+private func new node (cc: parser, size: dword)
+
+	def n = allocate (bundle (cc), size) : node
+	code (n) = nc default
+	line (n) = line (cc)
+	return n
+
+end
+//[cf]
+//[of]:new node (value)
+private func new node (
+		cc: parser, 
+		value: object)
+
+	def n = allocate (bundle (cc), sizeof local unary node) : unary node
+	code (n) = nc default
+	line (n) = line (cc)
+	value 1 (n) = value
+	return n
+
+end
+//[cf]
+//[of]:new node (value 1, value 2)
+private func new node (
+		cc: parser, 
+		value 1: object,
+		value 2: object)
+
+	def n = allocate (bundle (cc), sizeof local binary node) : binary node
+	code (n) = nc default
+	line (n) = line (cc)
+	value 1 (n) = value 1
+	value 2 (n) = value 2
+	return n
+
+end
+//[cf]
+//[of]:new node (code, value)
+private func new node (
+		cc: parser, 
+		code: node code, 
+		value: object)
+
+	def n = allocate (bundle (cc), sizeof local unary node) : unary node
+	code (n) = code
+	line (n) = line (cc)
+	value 1 (n) = value
+	return n
+
+end
+//[cf]
+//[of]:new node (code, value 1, value 2)
+private func new node (
+		cc: parser, 
+		code: node code, 
+		value 1: object,
+		value 2: object)
+
+	def n = allocate (bundle (cc), sizeof local binary node) : binary node
+	code (n) = code
+	line (n) = line (cc)
+	value 1 (n) = value 1
+	value 2 (n) = value 2
+	return n
+
+end
+//[cf]
+//[of]:new node (code, value 1, value 2, value 3)
+private func new node (
+		cc: parser, 
+		code: node code, 
+		value 1: object,
+		value 2: object,
+		value 3: object)
+
+	def n = allocate (bundle (cc), sizeof local ternary node) : ternary node
+	code (n) = code
+	line (n) = line (cc)
+	value 1 (n) = value 1
+	value 2 (n) = value 2
+	value 3 (n) = value 3
+	return n
+
+end
+//[cf]
+//[of]:new node (line, code, value)
+private func new node (
+		cc: parser, 
+		line: int,
+		code: node code, 
+		value: object)
+
+	def n = allocate (bundle (cc), sizeof local unary node) : unary node
+	code (n) = code
+	line (n) = line
+	value 1 (n) = value
+	return n
+
+end
+//[cf]
+//[of]:new node (line, code, value 1, value 2)
+private func new node (
+		cc: parser, 
+		line: int,
+		code: node code, 
+		value 1: object,
+		value 2: object)
+
+	def n = allocate (bundle (cc), sizeof local binary node) : binary node
+	code (n) = code
+	line (n) = line
+	value 1 (n) = value 1
+	value 2 (n) = value 2
+	return n
+
+end
+//[cf]
+//[of]:new node (line, code, value 1, value 2, value 3)
+private func new node (
+		cc: parser, 
+		line: int,
+		code: node code, 
+		value 1: object,
+		value 2: object,
+		value 3: object)
+
+	def n = allocate (bundle (cc), sizeof local ternary node) : ternary node
+	code (n) = code
+	line (n) = line
+	value 1 (n) = value 1
+	value 2 (n) = value 2
+	value 3 (n) = value 3
+	return n
+
+end
+//[cf]
+
+//[of]:new enumeration
+public struct enumeration item node : local binary node; end
+public equ name (n: enumeration item node) = value 1 (n) : string
+public equ value (n: enumeration item node) = value 2 (n) : node
+
+public struct collection of enumeration item nodes : local collection; end
+public equ each (c: collection of enumeration item nodes)
+	each (super (c)) ? i
+		equ item = i : enumeration item node
+		yield (item)
+	end
+end
+
+public struct enumeration node : local binary node; end
+public equ name (n: enumeration node) = value 1 (n) : string
+public equ content (n: enumeration node) = value 2 (n) : collection of enumeration item nodes
+
+private equ new enumeration (
+		cc: parser, 
+		line: int,
+		name: string, 
+		content: collection) = 
+
+	new node (cc, line, nc enumeration definition, name, content)
+
+//[cf]
+//[of]:new redirect
+public struct redirect node : local binary node; end
+public equ name (n: redirect node) = value 1 (n) : string
+public equ type (n: redirect node) = value 2 (n) : node
+
+private equ new redirect (
+		cc: parser, 
+		line: int,
+		name: string,
+		type: node) = 
+
+	new node (cc, line, nc redirect definition, name, type)
+
+//[cf]
+//[of]:new structure
+private func new structure (
+		cc: parser, 
+		line: int,
+		is union: bool,
+		directives: collection,
+		name: string,
+		parent: node,
+		attributes: collection)
+
+	def n = 
+		new node (
+			cc, 
+			nc structure definition, 
+			sizeof local structure node) : structure node
+
+	line (n) = line
+	is union (n) = is union
+	directives (n) = directives : collection of directives
+	name (n) = name
+	parent (n) = parent
+	attributes (n) = attributes
+	return n
+
+end
+//[cf]
+//[of]:new attribute
+private func new attribute (
+		cc: parser, 
+		line: int,
+		code: node code, 
+		name: string,
+		type: node,
+		mode: expose mode)
+
+	def n = allocate (bundle (cc), sizeof local attribute node) : attribute node
+	code (n) = code
+	line (n) = line
+	name (n) = name
+	type (n) = type
+	mode (n) = mode
+	return n
+
+end
+//[cf]
+//[of]:new function
+private func new function (
+		cc: parser, 
+		line: int,
+		directives: collection,
+		name: string,
+		arguments: collection,
+		returned type: node,
+		body: collection)
+
+	def n = 
+		new node (
+			cc, 
+			nc function definition,
+			sizeof local function node) : function node
+
+	line (n) = line
+	directives (n) = directives : collection of directives
+	name (n) = name
+	arguments (n) = arguments
+	returned type (n) = returned type
+	body (n) = body
+	return n
+
+end
+//[cf]
+//[of]:new variable
+private func new variable (
+		cc: parser, 
+		line: int,
+		directives: collection,
+		name: string,
+		type: node,
+		initial value: node,
+		reference: node,
+		is import: bool)
+
+	def n = 
+		new node (
+			cc, 
+			nc variable definition,
+			sizeof local variable node) : variable node
+
+	line (n) = line
+	directives (n) = directives : collection of directives
+	name (n) = name
+	type (n) = type
+	initial value (n) = initial value
+	reference (n) = reference
+	is import (n) = is import
+	return n
+
+end
+//[cf]
+//[of]:new equate
+private func new equate (
+		cc: parser, 
+		line: int,
+		global: bool,
+		name: string,
+		arguments: collection,
+		value: node)
+
+	def n = 
+		new node (
+			cc, 
+			nc equate definition,
+			sizeof local equate node) : equate node
+
+	line (n) = line
+	name (n) = name
+	global (n) = global
+	arguments (n) = arguments
+	value (n) = value
+	return n
+
+end
+//[cf]
+//[of]:new iterator
+private func new iterator (
+		cc: parser, 
+		line: int,
+		global: bool,
+		name: string,
+		arguments: collection,
+		body: collection)
+
+	def n = 
+		new node (
+			cc, 
+			nc iterator definition,
+			sizeof local iterator node) : iterator node
+
+	line (n) = line
+	name (n) = name
+	global (n) = global
+	arguments (n) = arguments
+	body (n) = body
+	return n
+
+end
+//[cf]
+//[of]:new section
+private func new section (
+		cc: parser, 
+		mode: expose mode, 
+		content: collection,
+		directives: collection)
+
+	def n = 
+		new node (
+			cc, 
+			nc section,
+			sizeof local section node) : section node
+
+	mode (n) = mode
+	content (n) = content
+	directives (n) = directives : collection of directives
+	return n
+
+end
+//[cf]
+
+//[of]:new string
+private func new string (cc: parser, code: node code, value: string)
+	def n = new node (cc, code, sizeof local string node) : string node
+	value (n) = value
+	return n
+end
+//[cf]
+//[of]:new long
+private func new long (cc: parser, code: node code, value: dword)
+	def n = new node (cc, code, sizeof local long node) : long node
+	value (n) = value
+	return n
+end
+//[cf]
+//[of]:new pointer
+public struct pointer node : local unary node; end
+public equ target type (n: pointer node) = value 1 (n) : node
+
+private equ new pointer (cc: parser, type: node) = 
+	new node (cc, nc pointer, type)
+
+//[cf]
+//[of]:new array
+public struct array node : local binary node; end
+public equ array size (n: array node) = value 1 (n) : node
+public equ array type (n: array node) = value 2 (n) : node
+
+private equ new array (cc: parser, size: node, type: node) =
+	new node (cc, nc array, size, type)
+
+//[cf]
+//[cf]
+//[of]:miscellaneous utility functions
+//[of]:operator params (token, priorities)
+//[c]Get operator parameters
+//[c]
+func operator params (op: token, p: priorities)
+
+	switch op
+	case A MUL
+		left (p) = 26
+		right (p) = 26
+		return op mul
+	case A DIV
+		left (p) = 26
+		right (p) = 26
+		return op div
+	case A MOD
+		left (p) = 26
+		right (p) = 26
+		return op mod
+	
+	case A ADD
+		left (p) = 24
+		right (p) = 24
+		return op add
+	case A SUB
+		left (p) = 24
+		right (p) = 24
+		return op sub
+	
+	case A SHL
+		left (p) = 22
+		right (p) = 22
+		return op shl
+	case A SHR
+		left (p) = 22
+		right (p) = 22
+		return op shr
+	
+	case A LE
+		left (p) = 20
+		right (p) = 20
+		return op le
+	case A LT
+		left (p) = 20
+		right (p) = 20
+		return op lt
+	case A GE
+		left (p) = 20
+		right (p) = 20
+		return op ge
+	case A GT
+		left (p) = 20
+		right (p) = 20
+		return op gt
+	
+	case A EQ
+		left (p) = 18
+		right (p) = 18
+		return op eq
+	case A NE
+		left (p) = 18
+		right (p) = 18
+		return op ne
+	
+	case A AND
+		left (p) = 16
+		right (p) = 16
+		return op and
+	case A XOR
+		left (p) = 14
+		right (p) = 14
+		return op xor
+	case A OR
+		left (p) = 12
+		right (p) = 12
+		return op or
+	case A ANDAND
+		left (p) = 16
+		right (p) = 16
+		return op andand
+	case A OROR
+		left (p) = 12
+		right (p) = 12
+		return op oror
+	
+	case A ASSIGN
+		left (p) = 2
+		right (p) = 2
+		return op assign
+	case A ASSIGN ADD
+		left (p) = 2
+		right (p) = 2
+		return op assign add
+	case A ASSIGN SUB
+		left (p) = 2
+		right (p) = 2
+		return op assign sub
+	case A ASSIGN MUL
+		left (p) = 2
+		right (p) = 2
+		return op assign mul
+	case A ASSIGN DIV
+		left (p) = 2
+		right (p) = 2
+		return op assign div
+	case A ASSIGN MOD
+		left (p) = 2
+		right (p) = 2
+		return op assign mod
+	case A ASSIGN SHL
+		left (p) = 2
+		right (p) = 2
+		return op assign shl
+	case A ASSIGN SHR
+		left (p) = 2
+		right (p) = 2
+		return op assign shr
+	case A ASSIGN AND
+		left (p) = 2
+		right (p) = 2
+		return op assign and
+	case A ASSIGN OR 
+		left (p) = 2
+		right (p) = 2
+		return op assign or
+	case A ASSIGN XOR
+		left (p) = 2
+		right (p) = 2
+		return op assign xor
+	end
+	
+	// make compiler happy,	
+	// should never happen since the method is invoked
+	// after checking the operator.
+	return empty string
+
+end
+//[cf]
+//[of]:prefix params (token, p)
+//[c]Get prefix operator parameters
+//[c]
+func prefix params (op: token, p: [] int)
+
+	switch op
+	case A ADD 
+		p[] = 30
+		return op add
+	case A SUB 
+		p[] = 30
+		return op sub
+	case A NOT 
+		p[] = 30
+		return op not
+	case A INC 
+		p[] = 30
+		return op pre inc
+	case A DEC 
+		p[] = 30
+		return op pre dec
+	end
+
+	// make compiler happy,	
+	// should never happen since the method is invoked
+	// after checking the operator.
+	return empty string
+
+end
+//[cf]
+//[of]:postfix params (token, p)
+//[c]Get postfix operator parameters
+//[c]
+func postfix params (op: token, p: [] int)
+
+	switch op
+	case A INC
+		p[] = 32
+		return op post inc
+	case A DEC
+		p[] = 32
+		return op post dec
+	case A LBRAC
+		p[] = 32
+		return op at
+		
+	case A ASSIGN NOT
+		p[] = 2
+		return op assign not
+	case A ASSIGN NEG
+		p[] = 2
+		return op assign neg
+	end
+	
+	// make compiler happy,	
+	// should never happen since the method is invoked
+	// after checking the operator.
+	return empty string
+
+end
+//[cf]
+//[cf]
+//[of]:error reporting
+//[of]:expected
+//[c]Read the next token and check that it matches with the expected one
+//[c]if it doesn't match, an error is logged
+//[c]
+func expected (cc: parser, expected token: token)
+
+	def lexeme: local lexeme
+	def token = get token (cc, lexeme)
+	return ~ unexpected (cc, token, lexeme, expected token)
+
+end
+//[cf]
+//[of]:unexpected
+//[c]Check that the token matches with what is expected
+//[c]if it doesn't match, an error is logged.
+//[c]Returns true if the token is not the expected one.
+//[c]
+func unexpected (
+		cc: parser, 
+		token: token, 
+		lexeme: lexeme, 
+		expected token: token)
+
+	if  token == expected token
+		return false
+	end
+
+	error (cc, error syntax error, expected token:->void, nil, token:->void, lexeme)
+	return true
+
+end
+//[cf]
+//[of]:syntax error
+//[c]Notify the user that the given token is unexpected
+//[c]
+func syntax error (cc: parser, token: token, lexeme: lexeme)
+
+	error (cc, error token unexpected, token:->void, lexeme)
+	return nil
+
+end
+//[cf]
+
+//[of]:error (fmt)
+func error (cc: parser, fmt: string)
+	error (cc, fmt, nil)
+end
+//[cf]
+//[of]:error (fmt, arg1)
+func error (cc: parser, fmt: string, arg1: -> void)
+	def args: [1] local arg
+	args[0].object = arg1
+	error (cc, fmt, args)
+end
+//[cf]
+//[of]:error (fmt, arg1, arg2)
+func error (cc: parser, fmt: string, arg1: -> void, arg2: ->void)
+	def args: [2] local arg
+	args[0].object = arg1
+	args[1].object = arg2
+	error (cc, fmt, args)
+end
+//[cf]
+//[of]:error (fmt, arg1, arg2, arg3)
+func error (cc: parser, fmt: string, arg1: -> void, arg2: ->void, arg3: ->void)
+	def args: [3] local arg
+	args[0].object = arg1
+	args[1].object = arg2
+	args[2].object = arg3
+	error (cc, fmt, args)
+end
+//[cf]
+//[of]:error (fmt, arg1, arg2, arg3, arg4)
+func error (cc: parser, fmt: string, arg1: -> void, arg2: ->void, arg3: ->void, arg4: ->void)
+	def args: [4]  local arg
+	args[0].object = arg1
+	args[1].object = arg2
+	args[2].object = arg3
+	args[3].object = arg4
+	error (cc, fmt, args)
+end
+//[cf]
+//[of]:error (fmt, args)
+//[c]Write an error
+//[c]
+//[of]:append (string buffer, cc) 
+//[c]Write a message
+//[c]
+func append (buffer: string buffer, cc: parser)
+
+	def filename = filename (cc)
+	def line = line (cc)
+	
+	if not nil (filename)
+	
+		buffer << filename
+		
+		// msvc format
+		//buffer << "(line "
+		//buffer << line
+		//buffer <<  "): "
+		
+		// gcc format
+		buffer << ":" << line << ": "
+	
+	end
+
+end
+//[cf]
+
+union arg
+	object: ->void
+	value: int
+end
+
+func error (cc: parser, fmt: string, args: [] local arg)
+
+	def arg = args
+	
+	// Increase number of errors
+	++ number of errors (cc)
+	
+	def s = string buffer
+	
+	// insert context at the beginning of the message
+	append (s, cc)
+	
+	def p = fmt
+	def c: char
+
+	repeat 
+		c= p++[]
+		if is nul (c)
+			break
+		elsif c==$#
+			c = p++[]
+			if c==$s
+				s << (arg++[]:string)
+			elsif c==$k
+				def token  = (arg++[].value:token)
+				def lexeme = (arg++[].object:lexeme)
+				append (s, token, lexeme)
+			else
+				s << c
+			end
+		else
+			s << c
+		end
+	end
+
+	fputs_stderr (as string (s))
+	fputs_stderr ("\n")
+	release (s)
+end
+//[cf]
+//[cf]

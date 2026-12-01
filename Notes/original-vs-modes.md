@@ -664,3 +664,11 @@ coyotes the medians are 10.5 and 7.4 min.
   many of each were loaded.
 - Added `LICENSE` (GPL version 3), `NOTICE.md` (credits and where the art and
   sounds come from) and licence headers.
+
+### 2026-12-01 — Building from the repository alone
+
+- Added the Zinc 1.3 source (`third_party/zinc-1.3/`, unchanged) and moved the
+  H.OS profile into `zinc/platform/`.
+- Removed one computer's paths from the build script: the toolchain is named by
+  `SF3500_TC`, or in the ignored `zinc/build.local.sh`.
+- Rewrote the top-level README. The built program did not change.

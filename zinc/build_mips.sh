@@ -2,8 +2,21 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
-ZINC_ROOT=${ZINC_ROOT:-/home/kryptik/handhelds/Development/Zinc/zinc-1.3}
-TC_ROOT=${TC_ROOT:-/home/kryptik/handhelds/sf3000-work/buildroot/output/host}
+# Settings for one computer, such as SF3500_TC, may go in build.local.sh, which
+# Git ignores. Write them as NAME=${NAME:-value} so the environment still wins.
+if [ -f "$ROOT/build.local.sh" ]; then
+    . "$ROOT/build.local.sh"
+fi
+# The toolchain is not included: see "Building" in ../README.md.
+TC_ROOT=${TC_ROOT:-${SF3500_TC:-}}
+if [ -z "$TC_ROOT" ] && { [ -z "${MIPS_PREFIX:-}" ] || [ -z "${SYSROOT:-}" ]; }; then
+    echo "Set SF3500_TC to the host directory of your SF3500 toolchain" >&2
+    echo "(or set both MIPS_PREFIX and SYSROOT). See README.md." >&2
+    exit 1
+fi
+ZINC_ROOT=${ZINC_ROOT:-$ROOT/../third_party/zinc-1.3}
+ZINC_PLATFORM=${ZINC_PLATFORM:-$ROOT/platform/h.os-mips32r2-o32}
+HOST_CC=${HOST_CC:-gcc}
 MIPS_PREFIX=${MIPS_PREFIX:-$TC_ROOT/bin/mips-mti-linux-gnu-}
 SYSROOT=${SYSROOT:-$TC_ROOT/mipsel-buildroot-linux-gnu/sysroot}
 HW_ROOT=${HW_ROOT:-$ROOT/src/sf3500}
@@ -17,10 +30,11 @@ mkdir -p "$BUILD" "$DIST/zombieattack"
 rm -rf "$DATA_OUT"
 mkdir -p "$DATA_OUT/classic" "$DATA_OUT/enhanced"
 
-# ZC may name an already built Zinc compiler. Otherwise one is built here,
-# which needs a host gcc with -m32 support.
+# ZC may name an already built Zinc compiler. Otherwise one is built here from
+# the included source. It must be a 32-bit program, because the compiler takes
+# its pointer size from the way it was built, so the host compiler needs -m32.
 if [ -z "${ZC:-}" ]; then
-    gcc -m32 -O2 -fomit-frame-pointer \
+    "$HOST_CC" -m32 -O2 -fomit-frame-pointer \
         "$ZINC_ROOT/bootstrap/zc.c" "$ZINC_ROOT/bootstrap/io.c" \
         -o "$BUILD/zc-host"
     ZC=$BUILD/zc-host
@@ -30,7 +44,7 @@ fi
 # never leave an older generated file to be compiled by mistake.
 rm -f "$BUILD/zombie_game.c"
 "$ZC" \
-    -I "$ZINC_ROOT/lib/platform/h.os-mips32r2-o32" \
+    -I "$ZINC_PLATFORM" \
     -I "$ZINC_ROOT/lib" \
     -I "$ROOT/src" \
     -o "$BUILD/zombie_game.c" "$ROOT/src/zombie_game.zc" \

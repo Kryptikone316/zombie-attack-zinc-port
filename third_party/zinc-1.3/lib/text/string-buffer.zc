@@ -1,0 +1,191 @@
+///////////////////////////////////////////////////////////////////////////////
+// string-buffer
+///////////////////////////////////////////////////////////////////////////////
+
+import "base/types"
+import "base/memory"
+import "base/memory-allocator"
+import "text/string"
+
+equ default size = 16384
+
+
+///////////////////////////////////////////////////////////////////////////////
+// string buffer - attributes are privates
+///////////////////////////////////////////////////////////////////////////////
+
+public struct string buffer
+
+	private p: string
+	private used: size
+	private buffer size: size
+
+end
+
+
+///////////////////////////////////////////////////////////////////////////////
+// Private methods
+///////////////////////////////////////////////////////////////////////////////
+
+func reserve (s: string buffer, l: int)
+
+	// Reserve a sufficient space
+	
+	// we always must have one more char
+	if used (s) + l + 1 <= buffer size (s) 
+		return
+	end
+	
+	// compute new size
+	def new size = (used (s) + l + 1) * 5 / 4
+	
+	// allocate new buffer
+	def q = allocate memory (new size): string
+	
+	// copy the old buffer into the new one
+	copy (q, p (s), used (s))
+	
+	// free the old buffer
+	free memory (p (s))
+	
+	// update object
+	buffer size (s) = new size
+	p (s) = q
+
+end
+
+
+
+///////////////////////////////////////////////////////////////////////////////
+// Accessing
+///////////////////////////////////////////////////////////////////////////////
+
+public equ base (s: string buffer) = p (s)
+public equ size (s: string buffer) = used (s)
+public equ @at (s: string buffer, i: int) = p(s)[i]
+
+///////////////////////////////////////////////////////////////////////////////
+// Conversion
+///////////////////////////////////////////////////////////////////////////////
+
+public func as string (s: string buffer)
+
+	// Convert the buffer to a string
+	
+	reserve (s, 1)
+	p(s)[used(s)] = \0
+	return p (s)
+
+end
+
+///////////////////////////////////////////////////////////////////////////////
+// Adding-Removing
+///////////////////////////////////////////////////////////////////////////////
+
+//-----------------------------------------------------------------------------
+// remove content
+//-----------------------------------------------------------------------------
+public equ remove all (s: string buffer) = used (s) = 0
+
+//-----------------------------------------------------------------------------
+// remove a substring
+//-----------------------------------------------------------------------------
+public func remove (s: string buffer, start: int, len: int)
+
+	def limit = start + len
+
+	// move the end to overlap the range to be removed
+	move (p(s)+start, p(s)+limit, used(s)-limit)
+	
+	// update the used chars
+	used (s) -= len
+
+end
+
+
+//-----------------------------------------------------------------------------
+// append a single char
+//-----------------------------------------------------------------------------
+public func append (s: string buffer, c: char)
+
+	reserve (s, 1)
+	p(s)[used(s)] = c
+	++used(s)
+	return s
+end
+
+//-----------------------------------------------------------------------------
+// append a string
+//-----------------------------------------------------------------------------
+public func append (s: string buffer, str: string)
+
+	def size = size (str)
+	reserve (s, size)
+	copy (p(s) + used(s), str, size)
+	used (s) += size
+	return s
+end
+
+
+//-----------------------------------------------------------------------------
+// append an integer
+//-----------------------------------------------------------------------------
+public func append (s: string buffer, v: dword)
+
+	def i = v
+	def buf: [12] char
+	def p = buf + 11
+	p[] = \0
+	if i== 0
+		(--p)[] = $0
+	else
+		while i<>0
+			def r = i % 10
+			(--p)[] = $0 + r:char
+			i /= 10
+		end
+	end
+	
+	return append(s, p)
+end
+	
+//-----------------------------------------------------------------------------
+// append an integer
+//-----------------------------------------------------------------------------
+public func append (s: string buffer, v: int)
+
+	def i = v
+	if i<0
+		append (s, $-)
+		i -!
+	end
+	return append (s, i:dword)
+		
+end
+
+public equ @shl (s:string buffer, c: char) = append (s, c)
+public equ @shl (s:string buffer, str: string) = append (s, str)
+public equ @shl (s:string buffer, i: dword) = append (s, i)
+public equ @shl (s:string buffer, i: int) = append (s, i)
+
+
+///////////////////////////////////////////////////////////////////////////////
+// Initialize - Release
+///////////////////////////////////////////////////////////////////////////////
+
+public equ string buffer (return s: string buffer) = initialize (s)
+
+public func initialize (s: string buffer)
+	
+	p (s) = allocate memory (default size): string
+	used (s) = 0
+	buffer size (s) = default size
+	
+end
+
+public func release (s: string buffer)
+
+	free memory (p (s))
+	
+end
+

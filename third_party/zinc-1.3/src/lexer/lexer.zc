@@ -1,0 +1,1245 @@
+//[c]lexer - lexical analyser
+//[c]
+//[c]Zinc - Compiler for the zinc programming language
+//[c]Copyright (C) 2005-08 Marc Kerbiquet
+//[c]
+//[c]This program is free software; you can redistribute it and/or modify
+//[c]it under the terms of the GNU General Public License as published by
+//[c]the Free Software Foundation; either version 2 of the License, or
+//[c](at your option) any later version.
+//[c]
+//[c]This program is distributed in the hope that it will be useful,
+//[c]but WITHOUT ANY WARRANTY; without even the implied warranty of
+//[c]MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//[c]GNU General Public License for more details.
+//[c]
+//[c]You should have received a copy of the GNU General Public License
+//[c]along with this program; if not, write to the Free Software
+//[c]Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+//[c]
+import "base/types"
+import "base/memory"
+import "bundle/memory-bundle"
+import "text/string-buffer"
+import "collection/dictionary"
+
+import "token"
+
+//[of]:constants
+equ tab char	= \t
+equ lf char	= \n
+equ cr char	= \r
+equ space char	= \w
+
+equ max string constant size = 2048
+
+//[c]
+//[c]Lexer's errors
+//[c]
+enum lexer error
+	lexer ok
+	unexpected eof in string
+	unexpected eol in string
+	string too long
+	unexpected eof in char
+	invalid escape char
+	invalid token
+	size expected				// number + '(' but no valid size
+	close parenthesis expected	// number + '(' + size but no ')'
+	undefined string constant
+end
+//[cf]
+//[of]:globals
+struct keyword
+	name: string
+	token: token
+end
+
+equ number of keywords = 21
+def keywords: [number of keywords + 1] local keyword
+//[cf]
+//[of]:structures
+public struct token stream
+
+	bundle	: memory bundle	// bundle to store lexemes
+	last error	: lexer error	// last error
+	beginning of line	: string	// pointer to the beginning of the current line
+	p	: string	// pointer to the next character
+	line	: int	// current line number
+	ignore line feed	: bool	// ignore the next new line
+	unicode	: bool	// unicode - how to interpret "..."
+	defines	: dictionary	// string constants (-D command line)
+
+end
+//[cf]
+
+//[of]:module initialization
+//[of]:initialize lexer
+//[c]
+equ append(k: [] local keyword, name: string, token: token)
+	k[].name = name
+	k[].token = token
+	++k
+end
+//[c]
+public func initialize lexer
+
+	def k = keywords
+	append(k, "def", A DEF)
+	append(k, "equ", A EQU)
+	append(k, "func", A FUNC)
+	append(k, "struct", A STRUCT)
+	append(k, "union", A UNION)
+	append(k, "enum", A ENUM)
+	append(k, "typedef", A TYPEDEF)
+	append(k, "sizeof", A SIZEOF)
+	append(k, "public", A PUBLIC)
+	append(k, "private", A PRIVATE)
+	append(k, "const", A CONST)
+	append(k, "import", A IMPORT)
+	
+	append(k, "if", A IF)
+	append(k, "elsif", A ELSIF)
+	append(k, "while", A WHILE)
+	append(k, "switch", A SWITCH)
+	append(k, "case", A CASE)
+	append(k, "else", A ELSE)
+	append(k, "end", A END)
+	append(k, "return", A RETURN)
+	append(k, "repeat", A REPEAT)
+	append(k, nil, A INVALID)
+
+end
+//[cf]
+//[cf]
+//[of]:initialize - release
+//[of]:initialize (bundle, string)
+public func initialize (	stream	: token stream, 
+	bundle	: memory bundle, 
+	s	: string, 
+	defines	: dictionary,
+	unicode	: bool)
+
+	bundle	(stream) = bundle
+	last error	(stream) = lexer ok
+	p	(stream) = s
+	beginning of line	(stream) = s
+	line	(stream) = 1
+	ignore line feed	(stream) = true
+	defines	(stream)	= defines
+	unicode	(stream) = unicode
+
+end
+//[cf]
+//[of]:initialize (source stream)
+public func initialize (stream: token stream, source: token stream)
+
+	beginning of line	(stream) = beginning of line (source)
+	p	(stream) = p (source)
+	line	(stream) = line (source)
+	ignore line feed	(stream) = ignore line feed (source)
+	defines	(stream) = defines (source)
+	unicode	(stream) = unicode (source)
+
+end
+//[cf]
+//[cf]
+//[of]:input
+//[of]:get token (token stream, lexeme)
+//[c]Get a Token from the stream
+//[c]
+public func get token (stream: token stream, lexeme: lexeme)
+
+	def token: token
+	def p = p (stream)
+	def c: char
+	def unicode = false
+	
+	// skip blanks
+	p = skip blank (stream, p)
+	
+//[of]:	skip comments
+//[c]
+	repeat
+	
+		if p[0] == $/ && p[1] == $/
+	
+			// skip the line
+			p += 2
+			c = p[]
+			while c <> nul char && c <> cr char && c <> lf char
+				c = (++p)[]
+			end
+			p = skip blank (stream, p)
+			
+		elsif p[0] == $/ && p[1] == $*
+
+			p += 2
+			c = p[]
+			
+			repeat
+				
+				if c == $* && p[1] == $/
+	
+					p += 2
+					break
+	
+				elsif c==nul char
+				
+					break
+				
+				elsif c==cr char
+	
+					c = (++p)[]
+					if c==lf char
+						c = (++p)[]
+					end
+					++line (stream)
+					beginning of line (stream) = p
+				
+				elsif c==lf char
+	
+					c = (++p)[]
+					++line (stream)
+					beginning of line (stream) = p
+				
+				else
+				
+					c = (++p)[]
+	
+				end
+			end
+			p = skip blank (stream, p)
+		
+		else
+			break
+		end
+	end
+//[cf]
+
+	// by default, the next time, line feeds will not be ignored.
+	ignore line feed (stream) = false
+	
+	// parse 
+	switch p++[] 
+//[of]:	case \\0
+	case \0
+	
+		--p
+		token = A EOF
+		
+//[cf]
+//[of]:	case \\r
+	case \r
+	
+		if p[] == lf char
+			++p
+		end
+		++ line (stream)
+		beginning of line (stream) = p
+		token = A BR
+		ignore line feed (stream) = true
+
+//[cf]
+//[of]:	case \\n
+	case \n
+
+		++ line (stream)
+		beginning of line (stream) = p
+		token = A BR
+		ignore line feed (stream) = true
+
+//[cf]
+//[of]:	case $;
+	case $;
+
+		token = A BR
+		ignore line feed (stream) = true
+
+//[cf]
+//[of]:	case $0, $1, $2, $3, $4, $5, $6, $7, $8, $9
+	case $0, $1, $2, $3, $4, $5, $6, $7, $8, $9
+
+		def endc: [1] string
+		def value = strtoul (p-1, endc):int
+		if endc <> p - 1
+			p = endc[]
+		end
+
+		token = A INTEGER
+		
+		if not nil (lexeme) 
+			long value (lexeme) = value
+		end
+
+//[cf]
+//[of]:	case $@, $_, [a-zA-Z]
+case $@, $_,
+	$a, $b, $c, $d, $e, $f, $g, $h, $i, $j, $k, $l, $m, 
+	$n, $o, $p, $q, $r, $s, $t, $u, $v, $w, $x, $y, $z,
+	$A, $B, $C, $D, $E, $F, $G, $H, $I, $J, $K, $L, $M, 
+	$N, $O, $P, $Q, $R, $S, $T, $U, $V, $W, $X, $Y, $Z
+	
+	--p
+	def s = p
+	c = s[]
+	if c == $a && s[1] == $"
+		p (stream) = p + 2
+		token = read string (stream, lexeme)
+		return (token == A INVALID) -> token, A STRING
+	elsif c == $w && s[1] == $"
+		p (stream) = p + 2
+		token = read string (stream, lexeme)
+		return (token == A INVALID) -> token, A WSTRING
+	else
+		while is identifier char (c)
+			c = (++s)[]
+		end
+
+		def len = s - p
+
+		// find a keyword
+		def i = 0
+		while i < number of keywords
+			if compare (keywords[i].name, p, len) == 0 && keywords[i].name[len] == \0
+				break
+			end
+			++i
+		end
+		if i < number of keywords
+		
+			token = keywords[i].token
+			p += len
+
+		else
+
+			token = A ID
+			
+			def endc = s
+			repeat
+
+				s = skip blank (stream, s)
+			
+				if ~ is identifier char (s[])
+					break
+				end
+			
+				while is identifier char (s[])
+					++s
+					++len
+				end
+
+				++len
+				endc = s
+			end
+		
+			if not nil (lexeme) 
+
+				def buf = allocate (bundle (stream), len+1): string
+				def q = buf
+				while p < endc
+
+					c = p++[]
+					if is blank (c)
+					
+						q++[] = space char
+						while is blank (c)
+							c = p++[]
+						end
+					end
+					q++[] = c
+				end
+				q++[] = \0
+				string value (lexeme) = buf
+			end
+			p = endc
+		
+		end
+	end
+//[cf]
+//[of]:	case $"
+case $"
+	p (stream) = p
+	token = read string (stream, lexeme)
+	return (
+		(token == A INVALID) -> token, 
+		unicode (stream) -> A WSTRING, 
+		A STRING)
+//[cf]
+//[of]:	case $$
+	case $$
+
+		c = p++[]
+		
+		// Check for unexpected end of file in char constant
+		if c==\0
+			return error (stream, p-2, unexpected eof in char)
+		end
+		
+		if not nil (lexeme)
+			long value (lexeme) = c:dword:int
+		end
+		token = (unicode (stream) -> A WCHAR, A CHAR)
+
+//[cf]
+//[of]:	case $\\
+	case $\
+
+		c = p++[]
+		
+		// Check for unexpected end of file in char constant
+		if c==\0
+			return error (stream, p-2, unexpected eof in char)
+		end
+		
+		switch c 
+		case $a
+			c = \a
+		case $b
+			c = \b
+		case $f
+			c = \f
+		case $n
+			c = \n
+		case $r
+			c = \r
+		case $t
+			c = \t
+		case $v
+			c = \v
+		case $w
+			c = \w
+		else
+			if c>=$0 && c<=$9
+				def endc: [1] string
+				def l = strtoul (p-1, endc)
+				if endc <> p-1
+					p = endc[]
+				end
+				c = l:char
+			else
+				// invalid escape sequence
+				return error (stream, p-1, invalid escape char)
+			end
+		end
+		
+		if not nil (lexeme)
+			long value (lexeme) = c:int
+		end
+		token = (unicode (stream) -> A WCHAR, A CHAR)
+
+//[cf]
+//[of]:	case $,
+	case $,
+	
+		token = A COMMA
+		ignore line feed (stream) = true
+	
+//[cf]
+//[of]:	case $~
+	case $~
+	
+		if p[]==$!
+			token = A ASSIGN NOT
+			++p
+		else
+			token = A NOT
+			ignore line feed (stream) = true
+		end
+	
+//[cf]
+//[of]:	case $&
+	case $&
+	
+		if p[]==$&
+			token = A ANDAND
+			++p
+		elsif p[]==$=
+			token = A ASSIGN AND
+			++p
+		else
+			token = A AND
+		end
+		ignore line feed (stream) = true
+	
+//[cf]
+//[of]:	case $|
+	case $|
+	
+		if p[]==$|
+			token = A OROR
+			++p
+		elsif p[]==$=
+			token = A ASSIGN OR
+			++p
+		else
+			token = A OR
+		end
+		ignore line feed (stream) = true
+	
+//[cf]
+//[of]:	case $+
+	case $+
+	
+		if p[] == $+
+			token = A INC
+			++p
+		elsif p[] == $=
+			token = A ASSIGN ADD
+			++p
+			ignore line feed (stream) = true
+		else
+			token = A ADD
+			ignore line feed (stream) = true
+		end
+	
+//[cf]
+//[of]:	case $-
+	case $-
+	
+		if p[] == $-
+		      token = A DEC
+		      ++p
+		elsif p[] == $!
+			token = A ASSIGN NEG
+			++p
+		elsif p[] == $=
+			token = A ASSIGN SUB
+			++p
+			ignore line feed (stream) = true
+		elsif p[] == $>
+			token = A ARROW
+			++p
+			ignore line feed (stream) = true
+		else
+			token = A SUB
+			ignore line feed (stream) = true
+		end
+	
+//[cf]
+//[of]:	case $>
+	case $>
+	
+		if p[] == $=
+			token = A GE
+			++p
+		elsif p[] == $> && p[1]== $=
+			token = A ASSIGN SHR
+			p+=2
+		elsif p[] == $>
+			token = A SHR
+			++p
+		else
+			token = A GT
+		end
+		ignore line feed (stream) = true
+	
+//[cf]
+//[of]:	case $<
+	case $<
+	
+		if p[] == $=
+			token = A LE
+			++p
+		elsif p[] == $>
+			token = A NE
+			++p
+		elsif p[] == $< && p[1]== $=
+			token = A ASSIGN SHL
+			p+=2
+		elsif p[] == $<
+			token = A SHL
+			++p
+		else
+			token = A LT
+		end
+		ignore line feed (stream) = true
+		
+//[cf]
+//[of]:	case $=
+	case $=
+	
+		if p[] == $=
+			token = A EQ
+			++p
+		else
+			token = A ASSIGN
+		end
+		ignore line feed (stream) = true
+		
+//[cf]
+//[of]:	case $^
+	case $^
+	
+		if p[] == $=
+			token = A ASSIGN XOR
+			++p
+		else
+			token = A XOR
+		end
+		ignore line feed (stream) = true
+		
+//[cf]
+//[of]:	case $*
+	case $*
+	
+		if p[] == $=
+			token = A ASSIGN MUL
+			++p
+		else
+			token = A MUL
+		end
+		ignore line feed (stream) = true
+		
+//[cf]
+//[of]:	case $/
+	case $/
+	
+		if p[] == $=
+			token = A ASSIGN DIV
+			++p
+		else
+			token = A DIV
+		end
+		ignore line feed (stream) = true
+		
+//[cf]
+//[of]:	case $%
+	case $%
+	
+		if p[] == $=
+			token = A ASSIGN MOD
+			++p
+		else
+			token = A MOD
+		end
+		ignore line feed (stream) = true
+		
+//[cf]
+//[of]:	case $\:
+	case $:
+	
+		if p[] == $=
+			token = A ASSIGN DOT
+			++p
+		else
+			token = A COLON
+		end
+		ignore line feed (stream) = true
+		
+//[cf]
+//[of]:	case $!
+	case $!
+	
+		token = A EXCLAMATION
+		
+//[cf]
+//[of]:	case $#
+	case $#
+	
+		token = A SHARP
+		
+//[cf]
+//[of]:	case $(
+	case $(
+	
+		token = A LPAREN
+		ignore line feed (stream) = true
+		
+//[cf]
+//[of]:	case $)
+	case $)
+	
+		token = A RPAREN
+		
+//[cf]
+//[of]:	case $[
+	case $[
+	
+		token = A LBRAC
+		ignore line feed (stream) = true
+		
+//[cf]
+//[of]:	case $]
+	case $]
+	
+		token = A RBRAC
+		
+//[cf]
+//[of]:	case ${
+	case ${
+	
+		token = A LBRACE
+		ignore line feed (stream) = true
+		
+//[cf]
+//[of]:	case $}
+	case $}
+	
+		token = A RBRACE
+		
+//[cf]
+//[of]:	case $.
+	case $.
+	
+		token = A DOT
+		
+//[cf]
+//[of]:	case $?
+	case $?
+	
+		token = A QUESTION
+		
+//[cf]
+	else
+	
+		return error (stream, p-1, invalid token)
+		
+	end
+
+	// save the new pointer in the stream object
+	// and return the token
+	p (stream) = p
+	return token
+
+end
+
+//[cf]
+//[of]:get token (token stream)
+//[c]Get a token (without lexeme)
+//[c]
+public func get token (stream: token stream)
+	return get token (stream, nil)
+end
+//[cf]
+//[of]:peek token (token stream)
+//[c]Read a Token from the stream (keep the stream unchanged)
+//[c]
+public func peek token (stream: token stream)
+
+	def tmp: local token stream
+	initialize (tmp, stream)
+	return get token(tmp, nil)
+
+end
+//[cf]
+//[cf]
+//[of]:output
+//[of]:append (string buffer, token, lexeme)
+//[c]Print the token on the stream
+//[c]
+public func append (stream: string buffer, token: token, lexeme: lexeme)
+
+	def s: string
+	
+	switch token
+	case A INVALID
+		s = "<invalid>"
+		
+	case A EOF
+		s = "<end-of-file>"
+	
+	case A ID
+		if not nil (lexeme) 
+			s = string value (lexeme)
+		else  
+			s = "<an identifier>"
+		end
+	
+	case A INTEGER
+		append (stream, long value (lexeme))
+		return
+	
+	case A STRING
+		s = "<a string>"
+
+	case A WSTRING
+		s = "<a wstring>"
+
+	case A CHAR
+		if is nil (lexeme)
+			s = "<a char>"
+		else
+
+			def c = long value (lexeme) : char
+			if c > 32 : char
+
+				append(stream, $$)
+				append(stream, c)
+				return
+
+			else
+
+				switch c
+				case \a
+					s = "\\a"
+				case \b
+					s = "\\b"
+				case \f
+					s = "\\f"
+				case \n
+					s = "\\n"
+				case \r
+					s = "\\r"
+				case \t
+					s = "\\t"
+				case \v
+					s = "\\v"
+				case \w
+					s = "\\w"
+				else
+					append(stream, c:dword:int)
+					append(stream, "(c)")
+					return
+				end
+				
+			end
+			
+		end
+	
+	//case A WCHAR
+	
+	case A ADD
+		s = "+"
+	case A SUB
+		s = "-"
+	case A MUL
+		s = "*"
+	case A DIV
+		s = "/"
+	case A MOD
+		s = "%"
+	case A SHL
+		s = "<<"
+	case A SHR
+		s = ">>"
+	case A AND
+		s = "&"
+	case A OR
+		s = "|"
+	case A XOR
+		s = "^"
+	case A NOT
+		s = "~"
+	case A INC
+		s = "++"
+	case A DEC
+		s = "--"
+	case A ANDAND
+		s = "&&"
+	case A OROR
+		s = "||"
+	case A ASSIGN ADD
+		s = "+="
+	case A ASSIGN SUB
+		s = "-="
+	case A ASSIGN MUL
+		s = "*="
+	case A ASSIGN DIV
+		s = "/="
+	case A ASSIGN MOD
+		s = "%="
+	case A ASSIGN SHL
+		s = "<<="
+	case A ASSIGN SHR
+		s = ">>="
+	case A ASSIGN AND
+		s = "&="
+	case A ASSIGN OR
+		s = "|="
+	case A ASSIGN XOR
+		s = "^="
+	case A ASSIGN
+		s = "="
+	case A ASSIGN NOT
+		s = "~!"
+	case A ASSIGN NEG
+		s = "-!"
+	case A EQ
+		s = "=="
+	case A NE
+		s = "<>"
+	case A LE
+		s = "<="
+	case A LT
+		s = "<" 
+	case A GE
+		s = ">="
+	case A GT
+		s = ">" 
+	
+	case A RETURN
+		s = "return" 
+	case A IF
+		s = "if"
+	case A ELSIF
+		s = "elsif"
+	case A ELSE
+		s = "else"
+	case A WHILE
+		s = "while"
+	case A SWITCH
+		s = "switch"
+	case A CASE
+		s = "case"
+	case A END
+		s = "end"
+	case A DEF
+		s = "def"
+	case A EQU
+		s = "equ"
+	case A STRUCT
+		s = "struct"
+	case A UNION
+		s = "union"
+	case A ENUM
+		s = "enum"
+	case A FUNC
+		s = "func"
+	case A REPEAT
+		s = "repeat"
+	case A TYPEDEF
+		s = "typedef"
+	case A SIZEOF
+		s = "sizeof"
+	case A PUBLIC
+		s = "public"
+	case A PRIVATE
+		s = "private"
+	case A CONST
+		s = "const"
+	case A IMPORT
+		s = "import"
+	
+	case A BR
+		s = "<end-of-line>"
+	case A DOT
+		s = "."
+	case A COMMA
+		s = ","
+	case A COLON
+		s = ":"
+	case A EXCLAMATION
+		s = "!"
+	case A SHARP
+		s = "#"
+	case A QUESTION
+		s = "?"
+	case A DOLLAR
+		s = "$"
+	case A LPAREN
+		s = "("
+	case A RPAREN
+		s = ")"
+	case A LBRACE
+		s = "{"
+	case A RBRACE
+		s = "}"
+	case A LBRAC
+		s = "["
+	case A RBRAC
+		s = "]"
+	case A ARROW
+		s = "->"
+	else
+		s = "<unknown>"
+	end
+	
+	append(stream, s)
+end
+//[cf]
+//[cf]
+//[of]:private
+//[of]:read string
+func read string (stream: token stream, lexeme: lexeme)
+
+	def p = p (stream)
+	def c: char
+
+	def buf: [max string constant size+1] char
+	def id: [max string constant size+1] char
+	def q = buf
+	def limit = buf + max string constant size
+	
+	repeat
+		c = p++[]
+		if c==$"
+			break
+		end
+
+		// Check for unexpected end of file in string constant
+		if c==\0
+			return error (stream, p-1, unexpected eof in string)
+		end
+		
+		// Check for unexpected end of line in string constant
+		if c==\n
+			return error (stream, p-1, unexpected eol in string)
+		end
+		
+		// Check for string length
+		if q==limit
+			return error(stream, p-1, string too long)
+		end
+		
+		if c==$\
+
+			c = p++[]
+			
+			// Check for unexpected end of file in string constant
+			if c==\0
+				return error(stream, p-1, unexpected eof in string)
+			end
+			
+			// /(name)
+			if c == $(
+				
+				// Read the name
+				def s = id
+				def n = 0
+				repeat
+					c = p++[]
+					
+					if c == \0
+						return error(stream, p-1, unexpected eof in string)
+					elsif c==\n
+						return error (stream, p-1, unexpected eol in string)
+					elsif c==$)
+						break
+					end
+					
+					if n == max string constant size
+						return error(stream, p-1, string too long)
+					end
+					
+					s++[] = c
+				end
+				
+				s++[] = \0
+				
+				// Find the definition
+				def value = value (defines (stream), id) : string
+				if is nil (value)
+					return error(stream, p, undefined string constant)
+				end
+				
+				// Add the value to the string
+				def v = value
+				repeat
+					c = v++[]
+					
+					if c == \0
+						break
+					end
+					
+					// Check for string length
+					if q==limit
+						return error(stream, p-1, string too long)
+					end
+					q++[] = c
+				end
+				
+			else
+			
+				switch c 
+				case $a
+					c = \a
+				case $b
+					c = \b
+				case $f
+					c = \f
+				case $n
+					c = \n
+				case $r
+					c = \r
+				case $t
+					c = \t
+				case $v
+					c = \v
+				case $w
+					c = \w
+				end
+				q++[] = c
+			end
+		
+		else
+		
+			q++[] = c
+			
+		end
+	end
+	
+	q++[] = \0
+	
+	if not nil (lexeme)
+		def len = q - buf
+		def persistent buf = allocate( bundle (stream), len):string
+		copy (persistent buf, buf, len)
+		string value (lexeme) = persistent buf
+	end
+
+	// save the new pointer in the stream object
+	// and return the token
+	p (stream) = p
+
+	return A STRING
+end
+//[cf]
+//[of]:skip blank
+//[c]skip blank and new line
+//[c]
+func skip blank (stream: token stream, s: string)
+
+	def p = s
+	def c = p[]
+
+	repeat
+	
+		if ~ ignore line feed (stream)
+	
+			while c==space char || c==tab char 
+				++p
+				c = p[]
+			end
+				
+		else
+	
+			repeat
+				
+				if c==space char || c==tab char
+	
+					c = (++p)[]
+	
+				elsif c==cr char
+	
+					c = (++p)[]
+					if c==lf char
+						c = (++p)[]
+					end
+					++line (stream)
+					beginning of line (stream) = p
+				
+				elsif c==lf char
+	
+					c = (++p)[]
+					++line (stream)
+					beginning of line (stream) = p
+	
+				else
+				
+					break
+				
+				end
+			end
+		end
+	
+
+		if c == $\
+			
+			c = (++p)[]
+			
+			if c==cr char
+
+				c = (++p)[]
+				if c==lf char
+					c = (++p)[]
+				end
+				++line (stream)
+				beginning of line (stream) = p
+			
+			elsif c==lf char
+
+				c = (++p)[]
+				++line (stream)
+				beginning of line (stream) = p
+			
+			else
+			
+				--p
+				break
+			
+			end
+
+		else
+		
+			break
+		
+		end
+
+	end
+	
+	return p
+end
+//[cf]
+//[of]:error
+//[c]Return an error
+//[c]
+func error (stream: token stream, p: string, err: lexer error)
+	p (stream) = p
+	last error (stream) = err
+	return A INVALID
+end
+//[cf]
+//[of]:strtoul
+//[c]Convert a string to a long
+//[c]
+func strtoul (s: string, endptr: [] string)
+
+	def p = s
+	def base: int
+	def value = 0:d
+
+	if p[0]==$0 && (p[1]==$x || p[1]==$X)
+		p += 2
+		base = 16
+	else
+		base = 10
+	end
+
+	repeat
+		def c = p++[]
+		if c==nul char
+			break
+		end
+		
+		if c>=$a
+			c -= $a - 10:char
+		elsif c>=$A
+			c -= $A - 10:char
+		elsif c<=$9
+			c -= $0
+		else
+			c = 0xff:char
+		end
+	
+		if c:byte > base:byte
+			break
+		end
+		
+		value *= base
+		value += c:byte:dword
+	end
+		
+	endptr[] = p-1
+	return value
+end
+//[cf]
+
+//[of]:is identifier char
+//[c]
+func is identifier char (c: char)
+
+	return (((c|0x20:char) - $a):byte < 26:byte) || 
+		((c - $0):byte < 10:byte) ||
+		c == $_ ||
+		c == $@
+
+end
+//[cf]
+//[of]:is blank
+//[c]
+equ is blank (c:char) = 
+
+	c == space char || c == tab char
+//[cf]
+//[cf]

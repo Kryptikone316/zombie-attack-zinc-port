@@ -1,0 +1,11 @@
+//[l]:main:src/main.zc
+//[l]:c-dump:src/code-generator/c-dump.zc
+
+//[l]:compiler:src/parser/compiler.zc
+//[l]:module:src/parser/module.zc
+//[l]:parser:src/parser/parser.zc
+//[l]:operators:src/parser/operators.zc
+//[l]:lexer:src/lexer/lexer.zc
+//[l]:token:src/lexer/token.zc
+
+//[l]:include path:src/input/include-path.zc

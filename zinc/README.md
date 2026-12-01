@@ -67,8 +67,8 @@ The package root `data/` remains an Enhanced-compatible fallback for older
 launchers. New mode-aware launches select the explicit variant before the first
 game frame, so selecting Classic cannot inherit Enhanced artwork.
 
-Build with `sh zinc/build_mips.sh`. It compiles the Zinc compiler with the
-host's `gcc -m32`; set `ZC=/path/to/zc` to use an existing compiler instead.
+To build from the source repository, see "Building" in its top-level
+`README.md`. The Zinc compiler is needed only for building, not on the device.
 
 The current baseline uses score as experience/currency: tapping Start cannot
 bypass the threshold. Bullets use the original red sprite sheet and their
