@@ -60,6 +60,8 @@ MIPS_FLAGS="--sysroot=$SYSROOT -EL -mips32r2 -mtune=74kc -mabi=32 -mhard-float -
 
 cp "$BUILD/zombie-attack.mipsel" "$DIST/zombieattack/"
 cp "$ROOT/run.sh" "$ROOT/README.md" "$DIST/zombieattack/"
+# The licence and credits travel with the program.
+cp "$ROOT/../LICENSE" "$ROOT/../NOTICE.md" "$DIST/zombieattack/"
 cp "$ROOT/Zombie Attack.sh" "$DIST/"
 # TreeFrogUI shows art from .res/<launcher name without .sh>.png, not from the
 # port folder. The collection tooling reads boxart.png in the port folder.
@@ -69,11 +71,23 @@ cp "$ROOT/../boxart.png" "$DIST/.res/Zombie Attack.png"
 # Keep the source game's data intact for Classic. Enhanced starts from the
 # same baseline and overlays only the Zinc additions/replacements. The root
 # data directory remains an Enhanced-compatible fallback for older launchers.
-find "$ORIGINAL_DATA" -maxdepth 1 -type f -exec cp -a {} "$DATA_OUT/classic/" \;
-find "$ORIGINAL_DATA" -maxdepth 1 -type f -exec cp -a {} "$DATA_OUT/enhanced/" \;
+# The original sound samples are never packaged (see NOTICE.md), even if a
+# local copy of them sits among the original data.
+copy_original() {
+    find "$ORIGINAL_DATA" -maxdepth 1 -type f ! -iname '*.wav' \
+        -exec cp -a {} "$1/" \;
+}
+copy_original "$DATA_OUT/classic"
+copy_original "$DATA_OUT/enhanced"
 find "$ENHANCED_DATA" -maxdepth 1 -type f -exec cp -a {} "$DATA_OUT/enhanced/" \;
-find "$ORIGINAL_DATA" -maxdepth 1 -type f -exec cp -a {} "$DATA_OUT/" \;
+copy_original "$DATA_OUT"
 find "$ENHANCED_DATA" -maxdepth 1 -type f -exec cp -a {} "$DATA_OUT/" \;
+# The port's own sounds (tools/make_sounds.py). A player may add the originals
+# to original-sounds/, which the package leaves empty so that an update never
+# overwrites them.
+cp "$ROOT/sounds/"*.wav "$DATA_OUT/classic/"
+mkdir -p "$DATA_OUT/original-sounds"
+cp "$ROOT/original-sounds.txt" "$DATA_OUT/original-sounds/README.txt"
 chmod 755 "$DIST/zombieattack/run.sh" "$DIST/Zombie Attack.sh"
 
 echo "built $DIST/zombieattack/zombie-attack.mipsel"

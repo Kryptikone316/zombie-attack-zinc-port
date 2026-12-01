@@ -21,15 +21,16 @@ has Controls, Classic, and Enhanced pages, turned with L1 and R1. Settings are
 stored as `data/settings.cfg` so volume and Enhanced Speech choices survive a
 return to the frontend. Enhanced Speech defaults on, and can be toggled with
 Left/Right in Settings; it only affects Enhanced-mode dialogue bubbles. The
-host plays the original samples in Classic and generated effects in Enhanced.
-There is no music stream, so the music value is retained for future work.
+host plays WAV samples in Classic and generated effects in Enhanced. There is
+no music stream, so the music value is retained for future work.
 
 Classic and Enhanced best scores are stored independently in
 `data/highscores.cfg`. The High Scores page includes a separate reset entry
 under each mode's score.
 
-Classic mode uses the original supplied BMP and WAV set from `data/classic/`:
-art, font, and sound. It follows the supplied source's spawning, movement,
+Classic mode uses the original supplied art and font from `data/classic/`, with
+sounds made for this port (see Original sounds below). It follows the supplied
+source's spawning, movement,
 firing and overheat cycle, bullet collision, HUD, day and night, level-up
 thresholds, and one-time upgrade flags (which, as in the source, have no
 effect). It runs none of the Enhanced systems. Its deliberate additions are
@@ -38,6 +39,29 @@ commando cannot be hurt). It also spawns all three zombie types, where an
 off-by-one in the source only spawned two. See
 `Notes/original-vs-modes.md`. Enhanced mode loads the separate
 `data/enhanced/` set and enables the Zinc additions.
+
+## Original sounds (optional)
+
+The 2009 game's sound samples are not covered by its GPL licence, so they are
+not included. Classic Game plays replacements made for this port instead, with
+the same file names and lengths. If you would rather hear the originals:
+
+1. Download `ZombieAttack-prealfa-src.tar.gz` from the original project, in the
+   [Zombie Attack - prealfa demo
+   folder](https://sourceforge.net/projects/zombie-attack/files/Zombie%20Attack%20-%20prealfa%20demo/)
+   on SourceForge.
+2. Open the archive and find `ZombieAttack/Data/`.
+3. Copy `gun.wav`, `zombie_hit.wav`, `zombie_sound01.wav` to
+   `zombie_sound08.wav` and `surround01.wav` to `surround03.wav` to
+   `roms/ports/zombieattack/data/original-sounds/` on the SD card. `menu.wav` is
+   not used.
+4. Start the game. `zombieattack/log.txt` has a line like
+   `classic sounds: 13 original, 0 from the port`.
+
+The game checks each file separately, so any you leave out keeps the port's
+sound. Delete the copies to go back. Updating the port leaves them in place.
+Those samples keep their creators' terms, which allow less than the GPL does:
+read `NOTICE.md` before passing them on.
 
 The package root `data/` remains an Enhanced-compatible fallback for older
 launchers. New mode-aware launches select the explicit variant before the first

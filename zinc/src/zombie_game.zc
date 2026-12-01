@@ -1,6 +1,11 @@
 ///////////////////////////////////////////////////////////////////////////////
 // Zombie Attack Zinc rewrite
 //
+// Based on Zombie Attack by Kamil Pawlowski (2009).
+// Modified version, 2026: Copyright (C) 2026 AthruZ (Kryptikone316)
+// SPDX-License-Identifier: GPL-3.0-or-later
+// No warranty. See LICENSE and NOTICE.md.
+//
 // Gameplay logic is Zinc. zombie_host.c is only the SF3500/H.OS boundary.
 ///////////////////////////////////////////////////////////////////////////////
 

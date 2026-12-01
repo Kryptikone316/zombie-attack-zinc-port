@@ -6,3 +6,7 @@
 **/.svn/
 **/*.rpm
 **/*.tar.gz
+
+# The original game's sound samples are not covered by its licence (NOTICE.md).
+# A local copy may stay here; the build never packages it.
+/Installer/ZombieAttack/Data/*.wav

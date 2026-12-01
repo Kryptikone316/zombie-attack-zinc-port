@@ -25,10 +25,16 @@ These are the only intended differences from the supplied source:
    Try Again / Exit to Main Menu panel appears and the best score is saved.
 4. All three zombie types spawn. The source's `rand_range(0,2)` excludes its
    upper bound, so the original program never spawns the third.
+5. **The sounds are the port's own.** The original samples are not covered by the
+   game's licence (see `NOTICE.md`), so they are not packaged.
+   `zinc/tools/make_sounds.py` synthesizes replacements with the same names and
+   lengths and about the same loudness; when each plays is unchanged. A player's
+   copies of the originals in `data/original-sounds/` take precedence, file by
+   file.
 
 Also unlike the source: the level-up menu drops the "(Shift key)" and
 "(Space key)" hints, does not open once nothing is left to choose, and the
-volume settings apply to the original samples.
+volume settings apply to the samples.
 
 Upgrades remain flags with no effect, as in the supplied source.
 
@@ -49,7 +55,7 @@ timing are written in Zinc. `zombie_host.c` gives it generic operations only
 
 | Area | Original behavior | Enhanced behavior | Classic requirement |
 | --- | --- | --- | --- |
-| Assets | Original `Data/` BMP/WAV files | Original baseline plus Zinc replacement/additional artwork | Load byte-identical original files from `data/classic/`; never inherit Enhanced shared sprites |
+| Assets | Original `Data/` BMP/WAV files | Original baseline plus Zinc replacement/additional artwork | Load byte-identical original art from `data/classic/`, with the port's sounds unless the player adds the originals; never inherit Enhanced shared sprites |
 | Platform | SDL 1.2 desktop executable | Zinc game logic with a small H.OS C ABI host | H.OS rendering must not alter game rules |
 | Display | 640x480, 8-bit SDL surface | 640x480 RGB565 software framebuffer presented by `hwdisp` | Same logical viewport |
 | Input | Keyboard events | SF3500 `joykey`; D-pad/A/B/Start/Select mapping | Map controls without changing rules |
@@ -648,3 +654,13 @@ coyotes the medians are 10.5 and 7.4 min.
 - Stand-in player, 80 runs each: median skilled run 9.4 min before and after,
   casual 6.4 to 6.5. A player who always takes More Life first still lasts less
   than one with mixed choices (7.6 against 9.4 min, skilled).
+
+### 2026-11-30 — Replacement sounds and licence notes
+
+- Removed the 2009 sound samples from the repository's current files and from
+  the package. Earlier commits still contain them.
+- Added thirteen synthesized replacements (`zinc/sounds/`, 8-bit mono,
+  11025 Hz) and the optional `data/original-sounds/` folder. The log reports how
+  many of each were loaded.
+- Added `LICENSE` (GPL version 3), `NOTICE.md` (credits and where the art and
+  sounds come from) and licence headers.

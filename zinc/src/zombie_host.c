@@ -1,3 +1,11 @@
+/*
+ * Zombie Attack: the SF3500/H.OS host for the Zinc rewrite.
+ *
+ * Part of a modified version of Zombie Attack by Kamil Pawlowski (2009).
+ * Copyright (C) 2026 AthruZ (Kryptikone316)
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ * No warranty. See LICENSE and NOTICE.md.
+ */
 #define _GNU_SOURCE
 
 #include "hwdisp.h"
@@ -293,15 +301,31 @@ static int load_wav(const char *path, wave_t *wave)
     return -1;
 }
 
+/* The port ships its own sounds in classic/. A player's copies of the original
+   samples, which the package cannot include, take precedence file by file from
+   original-sounds/. See README.md. */
 static void load_waves(void)
 {
     char path[512];
-    int i;
+    int i, originals = 0, replacements = 0;
     for (i = 0; i < WAVE_COUNT; i++) {
+        snprintf(path, sizeof(path), "%s/original-sounds/%s", data_root,
+                 wave_names[i]);
+        if (load_wav(path, &waves[i]) == 0) {
+            originals++;
+            continue;
+        }
+        if (access(path, F_OK) == 0)
+            fprintf(stderr, "zombie: %s is not an 8-bit mono PCM WAV; "
+                    "using the port's sound\n", path);
         snprintf(path, sizeof(path), "%s/classic/%s", data_root, wave_names[i]);
-        if (load_wav(path, &waves[i]) != 0)
+        if (load_wav(path, &waves[i]) == 0)
+            replacements++;
+        else
             fprintf(stderr, "zombie: unable to load %s\n", path);
     }
+    fprintf(stderr, "zombie: classic sounds: %d original, %d from the port\n",
+            originals, replacements);
 }
 
 static void release_waves(void)
