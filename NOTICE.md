@@ -88,8 +88,8 @@ Copyright (C) 2026 AthruZ (Kryptikone316), GPL version 3 or later:
 - the replacement sounds in `zinc/sounds/`. `zinc/tools/make_sounds.py`
   synthesizes them from arithmetic and seeded noise; it reads and reuses no
   recording;
-- the commando's dialogue, the menu font in the C host, the build scripts and the
-  documentation.
+- the commando's dialogue, the menu font in `zinc/src/zombie_draw.zc`, the build
+  scripts and the documentation.
 
 **Box art.** The box art (`boxart.png`, made from `screenshot.png`), a
 floppy-disk illustration with the game's logo, was made by AthruZ.

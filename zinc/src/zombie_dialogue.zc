@@ -1,0 +1,1236 @@
+///////////////////////////////////////////////////////////////////////////////
+// What the Enhanced commando says
+//
+// Based on Zombie Attack by Kamil Pawlowski (2009).
+// Modified version, 2026: Copyright (C) 2026 AthruZ (Kryptikone316)
+// SPDX-License-Identifier: GPL-3.0-or-later
+// No warranty. See LICENSE and NOTICE.md.
+//
+// Each id is a bubble of two lines, in the 5x7 menu font (capitals, digits and
+// a little punctuation). Zinc decides when to speak; zombie_draw.zc wraps the
+// lines and draws the bubble. Id 0, and any id out of range, says nothing.
+///////////////////////////////////////////////////////////////////////////////
+
+import "base/types"
+
+public equ dialogue count = 203
+
+public func dialogue first line (id: int): [] char
+	if id == 1
+		return "YOU WALKED IN!"
+	end
+	if id == 2
+		return "BACK TO THE GRAVE"
+	end
+	if id == 3
+		return "FERAL SPEED"
+	end
+	if id == 4
+		return "FAST MOVE"
+	end
+	if id == 5
+		return "HEAVY METAL"
+	end
+	if id == 6
+		return "TANKS FOR NOTHING"
+	end
+	if id == 7
+		return "FRIED CHICKEN"
+	end
+	if id == 8
+		return "THAT CHICKEN"
+	end
+	if id == 9
+		return "PIG DOWN"
+	end
+	if id == 10
+		return "BACON MEETS BULLETS"
+	end
+	if id == 11
+		return "BAAAAAD TIME!"
+	end
+	if id == 12
+		return "WOOL BE SEEING YOU"
+	end
+	if id == 13
+		return "SHEAR DOMINATION"
+	end
+	if id == 14
+		return "GOAT TO ADMIT"
+	end
+	if id == 15
+		return "YOU BLEAT"
+	end
+	if id == 16
+		return "MOOOVE ALONG"
+	end
+	if id == 17
+		return "THAT COW"
+	end
+	if id == 18
+		return "LLAMA TELL YOU"
+	end
+	if id == 19
+		return "BAD HAIR DAY"
+	end
+	if id == 20
+		return "A UNICORN!"
+	end
+	if id == 21
+		return "RAINBOWS AND RAGE"
+	end
+	if id == 22
+		return "THAT HORN"
+	end
+	if id == 23
+		return "CROW CONTROL"
+	end
+	if id == 24
+		return "DARK WINGS"
+	end
+	if id == 25
+		return "BIG BAD WOLF!"
+	end
+	if id == 26
+		return "RED RIDING HOOD"
+	end
+	if id == 27
+		return "FUR FLYING"
+	end
+	if id == 28
+		return "BIG BAD MISS"
+	end
+	if id == 29
+		return "ONE DEAD WOLF"
+	end
+	if id == 30
+		return "GOODBYE WOLF"
+	end
+	if id == 31
+		return "EASY LITTLE PIGGY"
+	end
+	if id == 32
+		return "HANG ON"
+	end
+	if id == 33
+		return "NO WOLF"
+	end
+	if id == 34
+		return "SAFE IN THE BARN"
+	end
+	if id == 35
+		return "PIGGY SECURED"
+	end
+	if id == 36
+		return "LET THE CHIPS FALL"
+	end
+	if id == 37
+		return "WOOD CHIPS"
+	end
+	if id == 38
+		return "GROOVY!"
+	end
+	if id == 39
+		return "ASH WOULD APPROVE"
+	end
+	if id == 40
+		return "EVIL LAWN"
+	end
+	if id == 41
+		return "GET HIM LASSIE!"
+	end
+	if id == 42
+		return "WHATEVER YOUR NAME"
+	end
+	if id == 43
+		return "MORE BULLETS!"
+	end
+	if id == 44
+		return "AMMO ACQUIRED"
+	end
+	if id == 45
+		return "TURN UP THE HEAT"
+	end
+	if id == 46
+		return "DAMAGE BOOST"
+	end
+	if id == 47
+		return "FREE HEALTH"
+	end
+	if id == 48
+		return "PATCHED UP"
+	end
+	if id == 49
+		return "GOTTA GO FAST"
+	end
+	if id == 50
+		return "SPEED BOOST"
+	end
+	if id == 51
+		return "RAPID FIRE"
+	end
+	if id == 52
+		return "MORE LEAD"
+	end
+	if id == 53
+		return "SQUIRREL SIGHTED"
+	end
+	if id == 54
+		return "NUTS TO YOU"
+	end
+	if id == 55
+		return "DON'T HAVE A COW!"
+	end
+	if id == 56
+		return "THAT COW"
+	end
+	if id == 57
+		return "STOP CHICKEN ME OUT..."
+	end
+	if id == 58
+		return "THAT CHICKEN"
+	end
+	if id == 59
+		return "THE WRONG MOVIE"
+	end
+	if id == 60
+		return "RUNNING ON EMPTY"
+	end
+	if id == 61
+		return "BIG GUY"
+	end
+	if id == 62
+		return "BAD POULTRY"
+	end
+	if id == 63
+		return "HAMMER TIME"
+	end
+	if id == 64
+		return "LAMB TO SLAUGHTER"
+	end
+	if id == 65
+		return "GOATTA GO"
+	end
+	if id == 66
+		return "FARM TO TABLE"
+	end
+	if id == 67
+		return "NO PROB-LLAMA"
+	end
+	if id == 68
+		return "YOUR RAINBOW"
+	end
+	if id == 69
+		return "BIRD BRAINS"
+	end
+	if id == 70
+		return "WHY DID THE COW"
+	end
+	if id == 71
+		return "TO GET TO THE"
+	end
+	if id == 72
+		return "WHAT DO YOU CALL"
+	end
+	if id == 73
+		return "A BULL-DOZER!"
+	end
+	if id == 74
+		return "WHY DID THE SCARECROW"
+	end
+	if id == 75
+		return "HE WAS OUTSTANDING"
+	end
+	if id == 76
+		return "I TRIED TO"
+	end
+	if id == 77
+		return "I MIST"
+	end
+	if id == 78
+		return "RED RIDING HOOD"
+	end
+	if id == 79
+		return "GRANDMA"
+	end
+	if id == 80
+		return "THE WOLF"
+	end
+	if id == 81
+		return "NO RED CAPE"
+	end
+	if id == 82
+		return "I BROUGHT"
+	end
+	if id == 83
+		return "FAIRY TALE"
+	end
+	if id == 84
+		return "WHY DID THE CHICKEN CROSS THE FARM?"
+	end
+	if id == 85
+		return "TOTES MA'GOATS."
+	end
+	if id == 86
+		return "OH GREAT..."
+	end
+	if id == 87
+		return "YOU EVER NOTICE A CHICKEN"
+	end
+	if id == 88
+		return "THIS ONE KNOWS WHAT I DID"
+	end
+	if id == 89
+		return "GOOD NEWS: NO WITNESSES"
+	end
+	if id == 90
+		return "MY OLD INSTRUCTOR SAID"
+	end
+	if id == 91
+		return "HE ALSO SAID NEVER TRUST"
+	end
+	if id == 92
+		return "I SHOULD'VE LISTENED"
+	end
+	if id == 93
+		return "FIRST DAY ON THE FARM"
+	end
+	if id == 94
+		return "THEY GAVE ME A RIFLE"
+	end
+	if id == 95
+		return "BEST CAREER MOVE"
+	end
+	if id == 96
+		return "THE SCARECROW AND I"
+	end
+	if id == 97
+		return "HE HANDLES THE CROWS"
+	end
+	if id == 98
+		return "TEAMWORK MAKES THE"
+	end
+	if id == 99
+		return "THE BARN DOOR CREAKED"
+	end
+	if id == 100
+		return "THEN SOMETHING GROANED"
+	end
+	if id == 101
+		return "MY JUDGMENT IS"
+	end
+	if id == 102
+		return "THEY SAY ZOMBIES HAVE"
+	end
+	if id == 103
+		return "I TOLD ONE A JOKE"
+	end
+	if id == 104
+		return "TO BE FAIR, IT WAS"
+	end
+	if id == 105
+		return "THE MANUAL SAYS CONSERVE"
+	end
+	if id == 106
+		return "THE MANUAL NEVER MET"
+	end
+	if id == 107
+		return "I'M EDITING THE MANUAL"
+	end
+	if id == 108
+		return "WHEN NIGHT FALLS"
+	end
+	if id == 109
+		return "THAT'S WHEN THE WORST"
+	end
+	if id == 110
+		return "GOOD THING I BROUGHT"
+	end
+	if id == 111
+		return "THE SCORE KEEPS CLIMBING"
+	end
+	if id == 112
+		return "THEY BROUGHT NUMBERS"
+	end
+	if id == 113
+		return "IF THIS IS A TEST"
+	end
+	if id == 114
+		return "THEY HAVE THE ADVANTAGE"
+	end
+	if id == 115
+		return "REMEMBER THIS MOMENT"
+	end
+	if id == 116
+		return "THEY SHOULD WRITE THIS DOWN"
+	end
+	if id == 117
+		return "THE COMMANDO HANDBOOK"
+	end
+	if id == 118
+		return "PAGE ONE SAYS RUN"
+	end
+	if id == 119
+		return "PAGE THREE IS JUST"
+	end
+	if id == 120
+		return "IF THIS WERE A MOVIE"
+	end
+	if id == 121
+		return "THE HERO WOULD SAY"
+	end
+	if id == 122
+		return "I'M BUSY SHOOTIN'"
+	end
+	if id == 123
+		return "TAKE THAT!"
+	end
+	if id == 124
+		return "EAT LEAD..."
+	end
+	if id == 125
+		return "OW! THAT WAS RUDE"
+	end
+	if id == 126
+		return "YOU HIT ME?"
+	end
+	if id == 127
+		return "HEY! WATCH THE UNIFORM"
+	end
+	if id == 128
+		return "I'VE HAD WORSE"
+	end
+	if id == 129
+		return "POISON? REALLY?"
+	end
+	if id == 130
+		return "A FARM HAZARD?"
+	end
+	if id == 131
+		return "HANG IN THERE, BUDDY"
+	end
+	if id == 132
+		return "GOOD DOG, BAD TIMING"
+	end
+	if id == 133
+		return "TAKE FIVE, BUDDY"
+	end
+	if id == 134
+		return "BINGO, RETREAT!"
+	end
+	if id == 135
+		return "BULLETS!"
+	end
+	if id == 136
+		return "AMMO FOUND"
+	end
+	if id == 137
+		return "BIGGER DAMAGE"
+	end
+	if id == 138
+		return "MORE POWER"
+	end
+	if id == 139
+		return "HEALTH PICKUP"
+	end
+	if id == 140
+		return "MEDICINE!"
+	end
+	if id == 141
+		return "SPEED BOOST"
+	end
+	if id == 142
+		return "I'M QUICKER"
+	end
+	if id == 143
+		return "FASTER SHOOTING"
+	end
+	if id == 144
+		return "RAPID FIRE"
+	end
+	if id == 145
+		return "YOU WANTED THIS?"
+	end
+	if id == 146
+		return "FINDERS KEEPERS"
+	end
+	if id == 147
+		return "THANKS FOR LEAVING THIS"
+	end
+	if id == 148
+		return "THIS IS MINE NOW"
+	end
+	if id == 149
+		return "YOU WERE GOING TO USE THIS?"
+	end
+	if id == 150
+		return "I'LL TAKE THAT"
+	end
+	if id == 151
+		return "THAT BARN LOOKS QUIET"
+	end
+	if id == 152
+		return "NICE TREE"
+	end
+	if id == 153
+		return "THE FENCE IS BROKEN"
+	end
+	if id == 154
+		return "MOON'S UP"
+	end
+	if id == 155
+		return "SUN'S OUT"
+	end
+	if id == 156
+		return "CROPS LOOK FINE"
+	end
+	if id == 157
+		return "THAT BARN DOOR"
+	end
+	if id == 158
+		return "SCENIC FARM"
+	end
+	if id == 159
+		return "A RADIO MIGHT HAVE BEEN NICE"
+	end
+	if id == 160
+		return "NO MUSIC? NO PROBLEM"
+	end
+	if id == 161
+		return "SILENCE IS GOLDEN"
+	end
+	if id == 162
+		return "THIS WOULD USE A SOUNDTRACK"
+	end
+	if id == 163
+		return "CUT! WHO SAID CUT?"
+	end
+	if id == 164
+		return "DIRECTOR, I NEED"
+	end
+	if id == 165
+		return "NO, THAT WASN'T"
+	end
+	if id == 166
+		return "TELL THE DIRECTOR"
+	end
+	if id == 167
+		return "THAT TAKE WAS PERFECT"
+	end
+	if id == 168
+		return "I CAN'T HEAR THE DIRECTOR"
+	end
+	if id == 169
+		return "THIS IS A FARM"
+	end
+	if id == 170
+		return "IF THIS IS MY LAST DAY"
+	end
+	if id == 171
+		return "THE ODDS ARE TERRIBLE"
+	end
+	if id == 172
+		return "THEY CALL IT OVERKILL"
+	end
+	if id == 173
+		return "A HERO NEEDS AN EXIT"
+	end
+	if id == 174
+		return "I SHOULD BE WORRIED"
+	end
+	if id == 175
+		return "NO ONE LEFT TO IMPRESS"
+	end
+	if id == 176
+		return "WHEN THIS IS OVER"
+	end
+	if id == 177
+		return "EVEN THE CROWS HAVE THE BUG?"
+	end
+	if id == 178
+		return "THIS WASN'T IN"
+	end
+	if id == 179
+		return "I SIGNED UP FOR ZOMBIES"
+	end
+	if id == 180
+		return "NO ONE MENTIONED"
+	end
+	if id == 181
+		return "I'M A COMMANDO"
+	end
+	if id == 182
+		return "MY TRAINING COVERED"
+	end
+	if id == 183
+		return "WHO AUTHORIZED"
+	end
+	if id == 184
+		return "NO HORSES?"
+	end
+	if id == 185
+		return "WHY DOES THAT TRACTOR NEVER MOVE?"
+	end
+	if id == 186
+		return "IS THAT A YETI OVER THERE?"
+	end
+	if id == 187
+		return "DANG... DIDN'T WORK."
+	end
+	if id == 188
+		return "BACK TO SHOOTING"
+	end
+	if id == 189
+		return "IF YOU GUYS COUNT YOURSELVES"
+	end
+	if id == 190
+		return "BAD DOG!"
+	end
+	if id == 191
+		return "NIGHT SHIFT'S OVER"
+	end
+	if id == 192
+		return "GO SCAVENGE"
+	end
+	if id == 193
+		return "HARE TODAY"
+	end
+	if id == 194
+		return "HOP OFF"
+	end
+	if id == 195
+		return "NOT SO LUCKY"
+	end
+	if id == 196
+		return "COYOTES?"
+	end
+	if id == 197
+		return "DID THAT COYOTE JUST"
+	end
+	if id == 198
+		return "DON'T TELL ME"
+	end
+	if id == 199
+		return "SO... SPARKLY..."
+	end
+	if id == 200
+		return "HANG ON."
+	end
+	if id == 201
+		return "I OWE THAT YETI"
+	end
+	if id == 202
+		return "I'VE BEEN HERE BEFORE."
+	end
+	return ""
+end
+
+public func dialogue second line (id: int): [] char
+	if id == 1
+		return "NOW WALK IT OFF"
+	end
+	if id == 2
+		return "NO AUTOGRAPHS"
+	end
+	if id == 3
+		return "ZERO SURVIVAL"
+	end
+	if id == 4
+		return "SLOW EXIT"
+	end
+	if id == 5
+		return "LIGHTS OUT"
+	end
+	if id == 6
+		return "YOUR ARMOR IS GONE"
+	end
+	if id == 7
+		return "COMING RIGHT UP"
+	end
+	if id == 8
+		return "CAME HOME TO DIE"
+	end
+	if id == 9
+		return "BACON THEATER"
+	end
+	if id == 10
+		return "BREAKFAST IS READY"
+	end
+	if id == 11
+		return "YOU ARE DEAD"
+	end
+	if id == 12
+		return "NOT"
+	end
+	if id == 13
+		return "BYE BYE SHEEP"
+	end
+	if id == 14
+		return "THAT HURT"
+	end
+	if id == 15
+		return "THE WRONG COMMANDO"
+	end
+	if id == 16
+		return "NOTHING TO SEE"
+	end
+	if id == 17
+		return "WAS A BULLSEYE"
+	end
+	if id == 18
+		return "THAT WAS UGLY"
+	end
+	if id == 19
+		return "WORSE ENDING"
+	end
+	if id == 20
+		return "IN A ZOMBIE FARM"
+	end
+	if id == 21
+		return "WHAT A DAY"
+	end
+	if id == 22
+		return "NEEDS TO GO"
+	end
+	if id == 23
+		return "ENGAGED"
+	end
+	if id == 24
+		return "BAD IDEA"
+	end
+	if id == 25
+		return "WRONG FARM"
+	end
+	if id == 26
+		return "LEFT THE BUILDING"
+	end
+	if id == 27
+		return "INCOMING"
+	end
+	if id == 28
+		return "WOLF DOWN"
+	end
+	if id == 29
+		return "STAY DOWN"
+	end
+	if id == 30
+		return "RUN ALONG NOW"
+	end
+	if id == 31
+		return "TO THE BARN"
+	end
+	if id == 32
+		return "BACON EXPRESS"
+	end
+	if id == 33
+		return "GETS YOU TODAY"
+	end
+	if id == 34
+		return "KEEP MOVING"
+	end
+	if id == 35
+		return "NICE WORK COMMANDO"
+	end
+	if id == 36
+		return "CROWS BEWARE"
+	end
+	if id == 37
+		return "ZOMBIE SPLINTERS"
+	end
+	if id == 38
+		return "DEADITE LAWN CARE"
+	end
+	if id == 39
+		return "MOW THEM DOWN"
+	end
+	if id == 40
+		return "CLEANUP COMPLETE"
+	end
+	if id == 41
+		return "ERRR BINGO"
+	end
+	if id == 42
+		return "SIC EM BUDDY"
+	end
+	if id == 43
+		return "MORE PROBLEMS"
+	end
+	if id == 44
+		return "KEEP FIRING"
+	end
+	if id == 45
+		return "ZOMBIES MELT"
+	end
+	if id == 46
+		return "NOW WE TALK"
+	end
+	if id == 47
+		return "THANKS FARM"
+	end
+	if id == 48
+		return "BACK TO WORK"
+	end
+	if id == 49
+		return "ZOMBIES HATE IT"
+	end
+	if id == 50
+		return "CATCH ME NOW"
+	end
+	if id == 51
+		return "LOUD AND PROUD"
+	end
+	if id == 52
+		return "LESS DEAD"
+	end
+	if id == 53
+		return "BAD NUTS INCOMING"
+	end
+	if id == 54
+		return "KEEP YOUR HEAD DOWN"
+	end
+	if id == 55
+		return "WAIT..."
+	end
+	if id == 56
+		return "IS HAVING A BAD DAY"
+	end
+	if id == 57
+		return "IT'S CREEPY"
+	end
+	if id == 58
+		return "IS NO JOKE"
+	end
+	if id == 59
+		return "FOR YOU WALKER"
+	end
+	if id == 60
+		return "LIKE YOUR FUTURE"
+	end
+	if id == 61
+		return "BIGGER TARGET"
+	end
+	if id == 62
+		return "GOOD AIM"
+	end
+	if id == 63
+		return "NO HAM REQUIRED"
+	end
+	if id == 64
+		return "CUT TO CREDITS"
+	end
+	if id == 65
+		return "THE EXIT IS CLOSED"
+	end
+	if id == 66
+		return "TABLE FOR ONE"
+	end
+	if id == 67
+		return "PROBLEM SOLVED"
+	end
+	if id == 68
+		return "HAS BEEN CANCELED"
+	end
+	if id == 69
+		return "MEET BULLETS"
+	end
+	if id == 70
+		return "CROSS THE ROAD!"
+	end
+	if id == 71
+		return "OTHER SIDE!"
+	end
+	if id == 72
+		return "A SLEEPY BULL!"
+	end
+	if id == 73
+		return "YOU ARE WELCOME!"
+	end
+	if id == 74
+		return "WIN AN AWARD!"
+	end
+	if id == 75
+		return "IN HIS FIELD!"
+	end
+	if id == 76
+		return "CATCH SOME FOG!"
+	end
+	if id == 77
+		return "THE FARM!"
+	end
+	if id == 78
+		return "IS NOT HERE"
+	end
+	if id == 79
+		return "IS ON VACATION"
+	end
+	if id == 80
+		return "ATE THE SCRIPT"
+	end
+	if id == 81
+		return "NO PROBLEM"
+	end
+	if id == 82
+		return "THE BASKET CASE"
+	end
+	if id == 83
+		return "FARM FAIL"
+	end
+	if id == 84
+		return "WE'LL NEVER KNOW NOW THAT YOU'RE DEAD!"
+	end
+	if id == 85
+		return "YOU'RE GOING TO MAKE A LOVELY TOTE!"
+	end
+	if id == 86
+		return "LLAMA DRAMA..."
+	end
+	if id == 87
+		return "ALWAYS KNOWS TOO MUCH"
+	end
+	if id == 88
+		return "I'M NOT TELLING"
+	end
+	if id == 89
+		return "BAD NEWS: MORE CHICKENS"
+	end
+	if id == 90
+		return "PATIENCE WAS A VIRTUE"
+	end
+	if id == 91
+		return "A PIG WITH GLOWING EYES"
+	end
+	if id == 92
+		return "TO THE SECOND PART"
+	end
+	if id == 93
+		return "I ASKED FOR A DESK"
+	end
+	if id == 94
+		return "AND A SHORT BRIEFING"
+	end
+	if id == 95
+		return "WORST EMPLOYEE BENEFITS"
+	end
+	if id == 96
+		return "HAVE AN UNDERSTANDIN'"
+	end
+	if id == 97
+		return "I HANDLE EVERYTHING ELSE"
+	end
+	if id == 98
+		return "NIGHTMARE WORK"
+	end
+	if id == 99
+		return "I SAID THAT'S PROBABLY FINE"
+	end
+	if id == 100
+		return "I SAID PROBABLY NOT"
+	end
+	if id == 101
+		return "STILL UNDER REVIEW"
+	end
+	if id == 102
+		return "NO SENSE OF HUMOR"
+	end
+	if id == 103
+		return "IT JUST STARED"
+	end
+	if id == 104
+		return "A DEAD AUDIENCE"
+	end
+	if id == 105
+		return "EVERY ROUND"
+	end
+	if id == 106
+		return "THIS MANY ZOMBIES"
+	end
+	if id == 107
+		return "WITH BULLET HOLES"
+	end
+	if id == 108
+		return "THE FARM GETS QUIET"
+	end
+	if id == 109
+		return "THINGS START MAKING PLANS"
+	end
+	if id == 110
+		return "A LOUD SOLUTION"
+	end
+	if id == 111
+		return "SO DOES MY REPUTATION"
+	end
+	if id == 112
+		return "I BROUGHT TALENT"
+	end
+	if id == 113
+		return "I AM THE ANSWER"
+	end
+	if id == 114
+		return "THEY'RE STILL LOSIN'"
+	end
+	if id == 115
+		return "I CERTAINLY WILL"
+	end
+	if id == 116
+		return "I'M MAKIN' HISTORY"
+	end
+	if id == 117
+		return "HAS A FARM DEFENSE CHAPTER"
+	end
+	if id == 118
+		return "PAGE TWO SAYS SHOOT"
+	end
+	if id == 119
+		return "A PICTURE OF A BOOT"
+	end
+	if id == 120
+		return "THE MUSIC WOULD SWELL"
+	end
+	if id == 121
+		return "SOMETHIN' MEMORABLE"
+	end
+	if id == 122
+		return "PLEASE IMPROVISE"
+	end
+	if id == 123
+		return "AND THAT!"
+	end
+	if id == 124
+		return "OR AT LEAST IT MIGHT BE LEAD"
+	end
+	if id == 125
+		return "TRY IT AGAIN"
+	end
+	if id == 126
+		return "BIG MISTAKE"
+	end
+	if id == 127
+		return "THIS IS CUSTOM"
+	end
+	if id == 128
+		return "NOT MANY TIMES"
+	end
+	if id == 129
+		return "THAT'S JUST CHEATING"
+	end
+	if id == 130
+		return "I HATE THIS JOB"
+	end
+	if id == 131
+		return "FALL BACK"
+	end
+	if id == 132
+		return "GET TO THE FENCE"
+	end
+	if id == 133
+		return "I'LL COVER YOU"
+	end
+	if id == 134
+		return "THAT'S AN ORDER"
+	end
+	if id == 135
+		return "FOR MY GUN!"
+	end
+	if id == 136
+		return "MATH PROBLEM SOLVED"
+	end
+	if id == 137
+		return "SMALLER ZOMBIES"
+	end
+	if id == 138
+		return "LESS SURVIVAL"
+	end
+	if id == 139
+		return "BECAUSE I LIKE LIVING"
+	end
+	if id == 140
+		return "THE FARM HAS A DOCTOR"
+	end
+	if id == 141
+		return "NOW WITH MORE SPEED"
+	end
+	if id == 142
+		return "THEY'RE STILL DEAD"
+	end
+	if id == 143
+		return "MORE NOISE!"
+	end
+	if id == 144
+		return "SUBTLETY IS OVERRATED"
+	end
+	if id == 145
+		return "TOO SLOW, CORPSE"
+	end
+	if id == 146
+		return "ZOMBIES GET NOTHING"
+	end
+	if id == 147
+		return "DON'T EXPECT A TIP"
+	end
+	if id == 148
+		return "FILE A COMPLAINT"
+	end
+	if id == 149
+		return "ADORABLE"
+	end
+	if id == 150
+		return "YOU TAKE THE EXIT"
+	end
+	if id == 151
+		return "WHICH IS NEVER GOOD"
+	end
+	if id == 152
+		return "SHAME ABOUT THE NUTS"
+	end
+	if id == 153
+		return "LIKE MY WEEKEND"
+	end
+	if id == 154
+		return "TROUBLE CLOCKED IN"
+	end
+	if id == 155
+		return "ZOMBIES OUT TOO"
+	end
+	if id == 156
+		return "THEY'RE THE ONLY THING"
+	end
+	if id == 157
+		return "HAS TERRIBLE TIMING"
+	end
+	if id == 158
+		return "UNSCENIC DEAD THINGS"
+	end
+	if id == 159
+		return "JUST SAYING"
+	end
+	if id == 160
+		return "I BROUGHT MY OWN DRUMS"
+	end
+	if id == 161
+		return "ESPECIALLY WHEN IT'S FREE"
+	end
+	if id == 162
+		return "BUT THE BUDGET SAID NO"
+	end
+	if id == 163
+		return "I'M NOT DONE SHOOTING"
+	end
+	if id == 164
+		return "MORE ZOMBIES"
+	end
+	if id == 165
+		return "A STUNT DOUBLE"
+	end
+	if id == 166
+		return "I WANT TOP BILLING"
+	end
+	if id == 167
+		return "DO IT AGAIN? NO."
+	end
+	if id == 168
+		return "HE'S FICTIONAL"
+	end
+	if id == 169
+		return "NOT A NORMAL LAST STAND"
+	end
+	if id == 170
+		return "I'M SPENDING IT LOUD"
+	end
+	if id == 171
+		return "MY OUTFIT ISN'T"
+	end
+	if id == 172
+		return "I CALL IT JOB SECURITY"
+	end
+	if id == 173
+		return "I PREFER A FINAL SCENE"
+	end
+	if id == 174
+		return "I'M HAVING TOO MUCH FUN"
+	end
+	if id == 175
+		return "I'LL IMPRESS MYSELF"
+	end
+	if id == 176
+		return "SOMEONE BUY THE FARM A RADIO"
+	end
+	if id == 177
+		return "SIGH..."
+	end
+	if id == 178
+		return "THE JOB DESCRIPTION"
+	end
+	if id == 179
+		return "NOT FARM ANIMALS"
+	end
+	if id == 180
+		return "COMBAT LIVESTOCK"
+	end
+	if id == 181
+		return "NOT A BARNHAND"
+	end
+	if id == 182
+		return "EVERYTHING BUT GOATS"
+	end
+	if id == 183
+		return "THE UNDEAD MENAGERIE"
+	end
+	if id == 184
+		return "DID THEY READ THE SCRIPT?"
+	end
+	if id == 185
+		return "IS IT ON BREAK?"
+	end
+	if id == 186
+		return "HEY, LOOK!"
+	end
+	if id == 187
+		return "WORTH A TRY."
+	end
+	if id == 188
+		return "PLAN B IS BULLETS"
+	end
+	if id == 189
+		return "DO YOU FALL ASLEEP? GUESS NOT."
+	end
+	if id == 190
+		return "VERY BAD DOG"
+	end
+	if id == 191
+		return "FOR YOU, COYOTE"
+	end
+	if id == 192
+		return "SOMEWHERE ELSE"
+	end
+	if id == 193
+		return "GONE TOMORROW"
+	end
+	if id == 194
+		return "PERMANENTLY"
+	end
+	if id == 195
+		return "THOSE FEET"
+	end
+	if id == 196
+		return "HERE COMES THE NIGHT SHIFT"
+	end
+	if id == 197
+		return "PHONE A FRIEND?"
+	end
+	if id == 198
+		return "THEY MULTIPLY"
+	end
+	if id == 199
+		return "NO! BAD UNICORN!"
+	end
+	if id == 200
+		return "DIDN'T I JUST DIE?"
+	end
+	if id == 201
+		return "A VERY BIG ONE"
+	end
+	if id == 202
+		return "NOT DYING TWICE."
+	end
+	return ""
+end

@@ -10,6 +10,8 @@
 ///////////////////////////////////////////////////////////////////////////////
 
 import "base/types"
+import "zombie_draw"
+import "zombie_store"
 
 public [name="c"]
 import func zombie_host_init (int): int
@@ -18,25 +20,7 @@ import func zombie_host_set_mode (int): int
 import func zombie_host_keys (int): dword
 import func zombie_host_time_ms (int): dword
 import func zombie_host_sleep (int)
-import func zombie_host_yeti (int, int)
-import func zombie_host_farmer (int, int)
-import func zombie_host_laser (int, int, int, int)
-import func zombie_host_player (int, int, int, int, int)
-import func zombie_host_zombie (int, int, int, int, int, int, int, int)
-import func zombie_host_bullet (int, int, int)
-import func zombie_host_pickup (int, int, int, int)
-import func zombie_host_cow_pie (int, int, int)
-import func zombie_host_pig (int, int, int, int)
-import func zombie_host_wolf (int, int, int, int, int)
-import func zombie_host_dog (int, int, int, int, int, int, int)
-import func zombie_host_player_status (int, int, int, int, int, int, int)
-import func zombie_host_hud (int, int, int, int, int, int, int, int, int)
-// Generic drawing and sample playback. Classic composes its own screen here.
-import func zombie_host_sprite (int, int, int, int, int, int, int, int)
-import func zombie_host_fill (int, int, int, int, int)
-import func zombie_host_text ([] char, int, int, int): int
-import func zombie_host_text_centered ([] char, int, int, int)
-import func zombie_host_number (int, int, int, int): int
+// Sample playback and the layer under the sprites. Drawing is in zombie_draw.zc.
 import func zombie_host_layer_reset (int)
 import func zombie_host_layer_stamp (int, int, int, int, int, int, int, int)
 import func zombie_host_layer_draw (int)
@@ -45,30 +29,9 @@ import func zombie_host_layer_unclip (int)
 import func zombie_host_wave_play (int, int)
 import func zombie_host_wave_stop (int)
 import func zombie_host_wave_playing (int): int
-import func zombie_host_game_over (int, int)
-import func zombie_host_pause (int, int)
-import func zombie_host_upgrade_waiting (int)
-import func zombie_host_mower (int, int, int)
-import func zombie_host_chipper (int, int, int)
-import func zombie_host_squirrel (int, int, int, int)
-import func zombie_host_bad_nut (int, int, int)
 import func zombie_host_present (int)
 import func zombie_host_sound (int)
 import func zombie_host_audio_pump (int)
-import func zombie_host_launcher (int)
-import func zombie_host_high_score_menu (int, int, int)
-import func zombie_host_high_score_load (int): dword
-import func zombie_host_high_score_save (int, int)
-import func zombie_host_high_score_reset (int)
-import func zombie_host_settings_menu (int, int, int, int, int)
-// The 5x7 menu font.
-import func zombie_host_label ([] char, int, int, int)
-import func zombie_host_label_colour ([] char, int, int, int, int)
-import func zombie_host_label_number (int, int, int, int, int): int
-import func zombie_host_label_centered ([] char, int, int, int)
-import func zombie_host_dialogue (int, int, int)
-import func zombie_host_settings_load (int): dword
-import func zombie_host_settings_save (int, int, int, int)
 import func zombie_host_set_volumes (int, int, int)
 end
 
@@ -95,15 +58,6 @@ equ help classic = 1
 equ help enhanced = 2
 equ help pages = 3
 
-// Asset slots; these match zombie_host.c.
-equ art farm = 0
-equ art commando = 1
-equ art zombie = 2
-equ art sky = 33
-equ art sunmoon = 34
-equ art coyote = 36
-equ art rabbit = 37
-equ art corpses = 38
 
 // Enemy types from here up move and draw themselves.
 equ enemy coyote = 11
@@ -111,7 +65,6 @@ equ enemy rabbit = 12
 equ enemy unicorn = 9
 
 // The yeti. Times are ms.
-equ art yeti ally = 39
 equ history length = 8
 equ history step = 500
 equ history rewind = 6
@@ -1843,24 +1796,24 @@ func draw classic hud
 	end
 	x = 640 - (chars * classic char width + 1) - 2
 	if classic night <> 0
-		x = zombie_host_text ("Night: ", x, 2, colour)
+		x = classic text ("Night: ", x, 2, colour)
 	else
-		x = zombie_host_text ("Day: ", x, 2, colour)
+		x = classic text ("Day: ", x, 2, colour)
 	end
-	x = zombie_host_number (classic day number, x, 2, colour)
-	x = zombie_host_text (", Level: ", x, 2, colour)
-	x = zombie_host_number (player level, x, 2, colour)
-	x = zombie_host_text (", Experience: ", x, 2, colour)
-	x = zombie_host_number (player score, x, 2, colour)
-	x = zombie_host_text (" / ", x, 2, colour)
-	zombie_host_number (player next level, x, 2, colour)
-	zombie_host_text ("Life:", 402, 19, colour)
+	x = classic number (classic day number, x, 2, colour)
+	x = classic text (", Level: ", x, 2, colour)
+	x = classic number (player level, x, 2, colour)
+	x = classic text (", Experience: ", x, 2, colour)
+	x = classic number (player score, x, 2, colour)
+	x = classic text (" / ", x, 2, colour)
+	classic number (player next level, x, 2, colour)
+	classic text ("Life:", 402, 19, colour)
 	zombie_host_fill (436, 19, 200 * player life / player life max, 15, colour)
 	gun colour = colour
 	if player gun overload time > 0
 		gun colour = colour red
 	end
-	zombie_host_text ("Gun warm:", 374, 36, gun colour)
+	classic text ("Gun warm:", 374, 36, gun colour)
 	zombie_host_fill (436, 36, 200 * player gun warm / classic warm max, 15,
 		gun colour)
 end
@@ -1868,25 +1821,25 @@ end
 // The source's wording, without its keyboard hints.
 func draw classic upgrade label (option: int, x: int, y: int, colour: int)
 	if option == 0
-		zombie_host_text_centered ("Fast walking", x, y, colour)
+		classic text centered ("Fast walking", x, y, colour)
 	elsif option == 1
-		zombie_host_text_centered ("More shoots before warm", x, y, colour)
+		classic text centered ("More shoots before warm", x, y, colour)
 	elsif option == 2
-		zombie_host_text_centered ("Fast shooting", x, y, colour)
+		classic text centered ("Fast shooting", x, y, colour)
 	elsif option == 3
-		zombie_host_text_centered ("Laser aim", x, y, colour)
+		classic text centered ("Laser aim", x, y, colour)
 	elsif option == 4
-		zombie_host_text_centered ("Shoots in more directions", x, y, colour)
+		classic text centered ("Shoots in more directions", x, y, colour)
 	elsif option == 5
-		zombie_host_text_centered ("Freeze time for 5 seconds", x, y, colour)
+		classic text centered ("Freeze time for 5 seconds", x, y, colour)
 	elsif option == 6
-		zombie_host_text_centered ("More life", x, y, colour)
+		classic text centered ("More life", x, y, colour)
 	elsif option == 7
-		zombie_host_text_centered ("Faster live restore", x, y, colour)
+		classic text centered ("Faster live restore", x, y, colour)
 	elsif option == 8
-		zombie_host_text_centered ("Bullets give more damages", x, y, colour)
+		classic text centered ("Bullets give more damages", x, y, colour)
 	else
-		zombie_host_text_centered ("Throw Granades", x, y, colour)
+		classic text centered ("Throw Granades", x, y, colour)
 	end
 end
 
@@ -1899,7 +1852,7 @@ func draw classic upgrade menu
 	def text colour: int
 	zombie_host_fill (35, 102, 570, 275, colour menu border)
 	zombie_host_fill (40, 107, 560, 265, colour menu panel)
-	zombie_host_text_centered ("You have advance to next level, choose one upgrade:",
+	classic text centered ("You have advance to next level, choose one upgrade:",
 		340, 109, colour menu text)
 	while i < max upgrades
 		x = 58
@@ -1928,7 +1881,7 @@ func draw classic upgrade menu
 		draw classic upgrade label (i, x + 125, y + 7, text colour)
 		++i
 	end
-	zombie_host_text_centered ("B or Start: cancel", 320, 357, colour menu text)
+	classic text centered ("B or Start: cancel", 320, 357, colour menu text)
 end
 
 // env_draw_bg() and game_redraw()
@@ -1957,7 +1910,7 @@ func draw classic game
 	i = 0
 	while i < max bullets
 		if bullet active[i] <> 0
-			zombie_host_bullet (bullet x[i], bullet y[i], bullet direction[i])
+			paint bullet (bullet x[i], bullet y[i], bullet direction[i])
 		end
 		++i
 	end
@@ -2711,13 +2664,13 @@ func draw ally status
 		return
 	end
 	if ally rest == 0
-		zombie_host_label_colour ("YETI READY", 428, 25, 1, colour frost)
+		paint label colour ("YETI READY", 428, 25, 1, colour frost)
 		return
 	end
-	zombie_host_label_colour ("YETI IN", 428, 25, 1, colour menu disabled)
-	x = zombie_host_label_number ((ally rest + 999) / 1000, 476, 25, 1,
+	paint label colour ("YETI IN", 428, 25, 1, colour menu disabled)
+	x = paint label number ((ally rest + 999) / 1000, 476, 25, 1,
 		colour menu disabled)
-	zombie_host_label_colour ("S", x, 25, 1, colour menu disabled)
+	paint label colour ("S", x, 25, 1, colour menu disabled)
 end
 
 ///////////
@@ -3505,7 +3458,7 @@ func draw enemy (i: int)
 	if zombie hit time[i] > 0
 		hit = 1
 	end
-	zombie_host_zombie (zombie type[i], zombie mutation[i], zombie x[i], zombie y[i], zombie frame[i], 0, hit, zombie direction[i])
+	paint zombie (zombie type[i], zombie mutation[i], zombie x[i], zombie y[i], zombie frame[i], 0, hit, zombie direction[i])
 end
 
 func spawn squirrel nut
@@ -4479,10 +4432,10 @@ end
 // Drawn with the actors behind or in front of the commando, by height.
 func draw farm helpers (front: int)
 	if chipper time > 0 && ((chipper y >= player y) == (front <> 0))
-		zombie_host_chipper (chipper x, chipper y, chipper direction)
+		paint chipper (chipper x, chipper y, chipper direction)
 	end
 	if mower passes > 0 && ((mower y >= player y) == (front <> 0))
-		zombie_host_mower (mower x, mower y, mower direction)
+		paint mower (mower x, mower y, mower direction)
 	end
 end
 
@@ -5381,42 +5334,42 @@ end
 
 func draw enhanced upgrade label (option: int, x: int, y: int, colour: int)
 	if option == 0
-		zombie_host_label_colour ("FAST WALK", x, y, 2, colour)
+		paint label colour ("FAST WALK", x, y, 2, colour)
 	elsif option == 1
-		zombie_host_label_colour ("MORE SHOTS", x, y, 2, colour)
+		paint label colour ("MORE SHOTS", x, y, 2, colour)
 	elsif option == 2
-		zombie_host_label_colour ("FAST SHOOT", x, y, 2, colour)
+		paint label colour ("FAST SHOOT", x, y, 2, colour)
 	elsif option == 3
-		zombie_host_label_colour ("LASER AIM", x, y, 2, colour)
+		paint label colour ("LASER AIM", x, y, 2, colour)
 	elsif option == 4
-		zombie_host_label_colour ("WOOD CHIPPER", x, y, 2, colour)
+		paint label colour ("WOOD CHIPPER", x, y, 2, colour)
 	elsif option == 5
-		zombie_host_label_colour ("TIME STOP", x, y, 2, colour)
+		paint label colour ("TIME STOP", x, y, 2, colour)
 	elsif option == 6
-		zombie_host_label_colour ("MORE LIFE", x, y, 2, colour)
+		paint label colour ("MORE LIFE", x, y, 2, colour)
 	elsif option == 7
-		zombie_host_label_colour ("BEAGLE BUDDY", x, y, 2, colour)
+		paint label colour ("BEAGLE BUDDY", x, y, 2, colour)
 	elsif option == 8
-		zombie_host_label_colour ("MORE DAMAGE", x, y, 2, colour)
+		paint label colour ("MORE DAMAGE", x, y, 2, colour)
 	else
-		zombie_host_label_colour ("LAWN MOWER", x, y, 2, colour)
+		paint label colour ("LAWN MOWER", x, y, 2, colour)
 	end
 end
 
 // Ranks run from 0 to 5.
 func draw rank digit (rank: int, x: int, y: int, colour: int)
 	if rank == 0
-		zombie_host_label_colour ("0", x, y, 1, colour)
+		paint label colour ("0", x, y, 1, colour)
 	elsif rank == 1
-		zombie_host_label_colour ("1", x, y, 1, colour)
+		paint label colour ("1", x, y, 1, colour)
 	elsif rank == 2
-		zombie_host_label_colour ("2", x, y, 1, colour)
+		paint label colour ("2", x, y, 1, colour)
 	elsif rank == 3
-		zombie_host_label_colour ("3", x, y, 1, colour)
+		paint label colour ("3", x, y, 1, colour)
 	elsif rank == 4
-		zombie_host_label_colour ("4", x, y, 1, colour)
+		paint label colour ("4", x, y, 1, colour)
 	else
-		zombie_host_label_colour ("5", x, y, 1, colour)
+		paint label colour ("5", x, y, 1, colour)
 	end
 end
 
@@ -5432,12 +5385,12 @@ func draw enhanced upgrade menu
 	def text colour: int
 	zombie_host_fill (35, 102, 570, 275, colour enhanced menu edge)
 	zombie_host_fill (40, 107, 560, 265, colour panel)
-	zombie_host_label_centered ("UPGRADES", 320, 113, 2)
+	paint label centered ("UPGRADES", 320, 113, 2)
 	if upgrade selection == 5
-		zombie_host_label_centered ("TIME STOP ALSO CALLS A YETI TO SAVE YOU",
+		paint label centered ("TIME STOP ALSO CALLS A YETI TO SAVE YOU",
 			320, 130, 1)
 	elsif upgrade selection == 6
-		zombie_host_label_centered ("HEALTH PICKUPS ALSO HEAL MORE, THEN REGROW",
+		paint label centered ("HEALTH PICKUPS ALSO HEAL MORE, THEN REGROW",
 			320, 130, 1)
 	end
 	while i < max upgrades
@@ -5466,13 +5419,13 @@ func draw enhanced upgrade menu
 		end
 		zombie_host_fill (x, y, 250, 30, fill colour)
 		draw enhanced upgrade label (i, x + 8, y + 8, text colour)
-		zombie_host_label_colour ("R", x + 198, y + 12, 1, text colour)
+		paint label colour ("R", x + 198, y + 12, 1, text colour)
 		draw rank digit (upgrade rank (i), x + 207, y + 12, text colour)
-		zombie_host_label_colour ("M", x + 222, y + 12, 1, text colour)
+		paint label colour ("M", x + 222, y + 12, 1, text colour)
 		draw rank digit (upgrade max rank (i), x + 231, y + 12, text colour)
 		++i
 	end
-	zombie_host_label_centered ("A: SELECT   B OR START: CANCEL", 320, 346, 2)
+	paint label centered ("A: SELECT   B OR START: CANCEL", 320, 346, 2)
 end
 
 // The farm art is see-through above the hills. The original sky and sun or
@@ -5522,37 +5475,37 @@ func draw enhanced game
 	end
 	draw farm backdrop (night, day time % enhanced daytime)
 	if yeti distraction active <> 0
-		zombie_host_yeti (yeti x, yeti y)
+		paint yeti (yeti x, yeti y)
 	end
 	if farmer easter egg active <> 0
-		zombie_host_farmer (farmer easter egg x, farmer easter egg y)
+		paint farmer (farmer easter egg x, farmer easter egg y)
 	end
 	if upgrade rank (3) > 0
 		laser end x = laser stop x
-		zombie_host_laser (player x, player y, player direction, laser end x)
+		paint laser (player x, player y, player direction, laser end x)
 	end
 	i = 0
 	while i < max pickups
 		if pickup active[i] <> 0
-			zombie_host_pickup (pickup type[i], pickup x[i], pickup y[i], (pickup pulse[i] / 250) % 2)
+			paint pickup (pickup type[i], pickup x[i], pickup y[i], (pickup pulse[i] / 250) % 2)
 		end
 		++i
 	end
 	i = 0
 	while i < max cow pies
 		if cow pie active[i] <> 0
-			zombie_host_cow_pie (cow pie x[i], cow pie y[i], (cow pie pulse[i] / 250) % 2)
+			paint cow pie (cow pie x[i], cow pie y[i], (cow pie pulse[i] / 250) % 2)
 		end
 		++i
 	end
 	if squirrel active <> 0
-		zombie_host_squirrel (squirrel x, squirrel y, squirrel frame,
+		paint squirrel (squirrel x, squirrel y, squirrel frame,
 			squirrel direction)
 	end
 	i = 0
 	while i < max squirrel nuts
 		if squirrel nut active[i] <> 0
-			zombie_host_bad_nut (squirrel nut x[i], squirrel nut y[i],
+			paint bad nut (squirrel nut x[i], squirrel nut y[i],
 				(squirrel nut pulse[i] / 180) % 2)
 		end
 		++i
@@ -5568,7 +5521,7 @@ func draw enhanced game
 			if pig state[i] == pig carried
 				pig carried draw = 1
 			end
-			zombie_host_pig (pig x[i], pig y[i], pig carried draw, hit)
+			paint pig (pig x[i], pig y[i], pig carried draw, hit)
 		end
 		++i
 	end
@@ -5587,18 +5540,18 @@ func draw enhanced game
 		if wolf hit time > 0
 			hit = 1
 		end
-		zombie_host_wolf (wolf x, wolf y, wolf frame, wolf direction, hit)
+		paint wolf (wolf x, wolf y, wolf frame, wolf direction, hit)
 	end
 	if dog state <> dog inactive && dog y < player y
 		hit = 0
 		if dog hit time > 0
 			hit = 1
 		end
-		zombie_host_dog (dog x, dog y, dog frame, dog direction,
+		paint dog (dog x, dog y, dog frame, dog direction,
 			dog life, dog max health, hit)
 	end
 	draw farm helpers (0)
-	zombie_host_player (player x, player y, player frame, player direction, player state)
+	paint player (player x, player y, player frame, player direction, player state)
 	i = 0
 	while i < max zombies
 		if zombie active[i] <> 0 && zombie y[i] >= player y
@@ -5612,14 +5565,14 @@ func draw enhanced game
 		if wolf hit time > 0
 			hit = 1
 		end
-		zombie_host_wolf (wolf x, wolf y, wolf frame, wolf direction, hit)
+		paint wolf (wolf x, wolf y, wolf frame, wolf direction, hit)
 	end
 	if dog state <> dog inactive && dog y >= player y
 		hit = 0
 		if dog hit time > 0
 			hit = 1
 		end
-		zombie_host_dog (dog x, dog y, dog frame, dog direction,
+		paint dog (dog x, dog y, dog frame, dog direction,
 			dog life, dog max health, hit)
 	end
 	draw farm helpers (1)
@@ -5629,22 +5582,22 @@ func draw enhanced game
 	draw stare
 	draw ally
 	draw regrowth
-	zombie_host_player_status (player x, player y, status damage,
+	paint player status (player x, player y, status damage,
 		status poison, status cripple, status speed, status rapid)
 	if dialogue time > 0
-		zombie_host_dialogue (dialogue id, player x, player y)
+		paint dialogue (dialogue id, player x, player y)
 	end
 	i = 0
 	while i < max bullets
 		if bullet active[i] <> 0
-			zombie_host_bullet (bullet x[i], bullet y[i], bullet direction[i])
+			paint bullet (bullet x[i], bullet y[i], bullet direction[i])
 		end
 		++i
 	end
-	zombie_host_hud (player score, player life, player level, night, living,
+	paint hud (player score, player life, player level, night, living,
 		pig event started, pig saved count, player ammo, player ammo max)
 	if upgrade pending <> 0 && upgrade menu == 0
-		zombie_host_upgrade_waiting (0)
+		paint upgrade waiting
 	end
 	draw ally status
 end
@@ -5744,7 +5697,7 @@ func draw game
 		end
 	end
 	if player game over <> 0
-		zombie_host_game_over (player score, game over selection)
+		paint game over (player score, game over selection)
 	end
 end
 
@@ -5764,42 +5717,105 @@ func back to launcher
 	menu selection = 0
 end
 
+// A saved volume outside 0 to 5 is taken to be full.
+func saved volume (value: int): int
+	if value < 0 || value > 5
+		return 5
+	end
+	return value
+end
+
 func load settings
-	def packed: dword
-	packed = zombie_host_settings_load (0)
-	sound volume = (packed & 255:d):int
-	music volume = ((packed >> 8) & 255:d):int
-	global volume = ((packed >> 16) & 255:d):int
-	dialogue enabled = ((packed >> 24) & 255:d):int
-	if sound volume > 5
-		sound volume = 5
-	end
-	if music volume > 5
-		music volume = 5
-	end
-	if global volume > 5
-		global volume = 5
-	end
-	if dialogue enabled > 1
-		dialogue enabled = 1
+	def found = read stored values ("settings.cfg", 4)
+	sound volume = 5
+	music volume = 5
+	global volume = 5
+	dialogue enabled = 1
+	if found >= 3
+		sound volume = saved volume (stored value[0])
+		music volume = saved volume (stored value[1])
+		global volume = saved volume (stored value[2])
+		// Three-field settings files predate the speech option.
+		if found >= 4 && stored value[3] >= 0 && stored value[3] <= 1
+			dialogue enabled = stored value[3]
+		end
 	end
 	zombie_host_set_volumes (sound volume, music volume, global volume)
 end
 
+func volume in range (value: int): int
+	if value < 0
+		return 0
+	end
+	if value > 5
+		return 5
+	end
+	return value
+end
+
 func save settings
-	zombie_host_settings_save (sound volume, music volume, global volume,
-		dialogue enabled)
+	zombie_host_set_volumes (sound volume, music volume, global volume)
+	stored value[0] = volume in range (sound volume)
+	stored value[1] = volume in range (music volume)
+	stored value[2] = volume in range (global volume)
+	stored value[3] = dialogue enabled
+	if dialogue enabled < 0 || dialogue enabled > 1
+		stored value[3] = 1
+	end
+	write stored values ("settings.cfg", 4)
+end
+
+// The best scores, Classic then Enhanced, are kept in highscores.cfg. A file
+// that is missing or damaged counts as no scores.
+func read high scores
+	if read stored values ("highscores.cfg", 2) <> 2
+		stored value[0] = 0
+		stored value[1] = 0
+	end
+	if stored value[0] < 0
+		stored value[0] = 0
+	end
+	if stored value[1] < 0
+		stored value[1] = 0
+	end
 end
 
 func load high scores
-	high score classic = (zombie_host_high_score_load (0)):int
-	high score enhanced = (zombie_host_high_score_load (1)):int
-	if high score classic < 0
-		high score classic = 0
+	read high scores
+	high score classic = stored value[0]
+	high score enhanced = stored value[1]
+end
+
+// Keeps score if it beats the saved best for that mode (0 Classic, 1 Enhanced).
+func record high score (mode: int, score: int)
+	if score < 0
+		score = 0
 	end
-	if high score enhanced < 0
-		high score enhanced = 0
+	read high scores
+	if mode == 0
+		if score > stored value[0]
+			stored value[0] = score
+		end
+	elsif mode == 1
+		if score > stored value[1]
+			stored value[1] = score
+		end
+	else
+		return
 	end
+	write stored values ("highscores.cfg", 2)
+end
+
+func reset high score (mode: int)
+	read high scores
+	if mode == 0
+		stored value[0] = 0
+	elsif mode == 1
+		stored value[1] = 0
+	else
+		return
+	end
+	write stored values ("highscores.cfg", 2)
 end
 
 func update high score
@@ -5809,12 +5825,12 @@ func update high score
 	if enhanced mode == 0
 		if player score > high score classic
 			high score classic = player score
-			zombie_host_high_score_save (0, player score)
+			record high score (0, player score)
 		end
 	else
 		if player score > high score enhanced
 			high score enhanced = player score
-			zombie_host_high_score_save (1, player score)
+			record high score (1, player score)
 		end
 	end
 	high score recorded = 1
@@ -5952,11 +5968,11 @@ func update high scores (keys: dword)
 	if (keys & key a) <> 0 && (last keys & key a) == 0
 		if high score selection == 1
 			high score classic = 0
-			zombie_host_high_score_reset (0)
+			reset high score (0)
 			zombie_host_sound (3)
 		elsif high score selection == 3
 			high score enhanced = 0
-			zombie_host_high_score_reset (1)
+			reset high score (1)
 			zombie_host_sound (3)
 		elsif high score selection == 4
 			screen = screen launcher
@@ -6025,13 +6041,13 @@ end
 // HOW TO PLAY: three pages, turned with L1 and R1. Text is the menu font at
 // twice size, so a line holds 37 characters from the left margin.
 func draw help line (text: [] char, y: int)
-	zombie_host_label (text, 104, y, 2)
+	paint label (text, 104, y, 2)
 end
 
 // One row of the two-column control table.
 func draw help control (control: [] char, action: [] char, y: int)
-	zombie_host_label (control, 110, y, 2)
-	zombie_host_label (action, 330, y, 2)
+	paint label (control, 110, y, 2)
+	paint label (action, 330, y, 2)
 end
 
 func draw help tabs
@@ -6045,11 +6061,11 @@ func draw help tabs
 		width = 104
 	end
 	zombie_host_fill (x, 97, width, 24, colour tab)
-	zombie_host_label ("L1", 108, 102, 2)
-	zombie_host_label ("CONTROLS", 158, 102, 2)
-	zombie_host_label ("CLASSIC", 278, 102, 2)
-	zombie_host_label ("ENHANCED", 386, 102, 2)
-	zombie_host_label ("R1", 508, 102, 2)
+	paint label ("L1", 108, 102, 2)
+	paint label ("CONTROLS", 158, 102, 2)
+	paint label ("CLASSIC", 278, 102, 2)
+	paint label ("ENHANCED", 386, 102, 2)
+	paint label ("R1", 508, 102, 2)
 	zombie_host_fill (104, 130, 432, 2, colour white)
 end
 
@@ -6092,7 +6108,7 @@ end
 func draw help screen
 	zombie_host_fill (78, 48, 484, 385, colour panel edge)
 	zombie_host_fill (83, 53, 474, 375, colour panel)
-	zombie_host_label_centered ("HOW TO PLAY", 320, 68, 2)
+	paint label centered ("HOW TO PLAY", 320, 68, 2)
 	draw help tabs
 	if help page == help controls
 		draw help controls
@@ -6101,7 +6117,7 @@ func draw help screen
 	else
 		draw help enhanced rules
 	end
-	zombie_host_label_centered ("A OR B: BACK", 320, 402, 2)
+	paint label centered ("A OR B: BACK", 320, 402, 2)
 end
 
 func update help (keys: dword)
@@ -6179,17 +6195,17 @@ public [name="c"] func main (argc: int, argv: [] string)
 				update launcher (keys)
 				if screen <> screen game
 					draw menu backdrop
-					zombie_host_launcher (menu selection)
+					paint launcher (menu selection)
 				end
 			elsif screen == screen settings
 				update settings (keys)
 				draw menu backdrop
-				zombie_host_settings_menu (settings selection, sound volume,
+				paint settings (settings selection, sound volume,
 					music volume, global volume, dialogue enabled)
 			elsif screen == screen high scores
 				update high scores (keys)
 				draw menu backdrop
-				zombie_host_high_score_menu (high score selection, high score classic,
+				paint high scores (high score selection, high score classic,
 					high score enhanced)
 			elsif screen == screen help
 				update help (keys)
@@ -6202,7 +6218,7 @@ public [name="c"] func main (argc: int, argv: [] string)
 				if screen == screen game
 					draw game
 					if paused <> 0
-						zombie_host_pause (pause selection, upgrade pending)
+						paint pause (pause selection, upgrade pending)
 					end
 				end
 			end

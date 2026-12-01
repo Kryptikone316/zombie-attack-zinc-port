@@ -48,8 +48,11 @@ Each mode has its own per-frame step (`update classic game`,
 rules. Keep new Enhanced systems out of the Classic step.
 
 Classic's HUD, level-up menu, background layers, sprite frames, and sound
-timing are written in Zinc. `zombie_host.c` gives it generic operations only
-(sprite, fill, original-font text, corpse layer, sample channels).
+timing are written in Zinc, as is everything Enhanced draws. `zombie_draw.zc`
+holds the pictures and fonts, `zombie_dialogue.zc` the commando's speech and
+`zombie_store.zc` the saved settings and scores. `zombie_host.c` gives them
+generic operations only (sprite, tinted sprite, one-colour glyph, fill, corpse
+layer, sample channels, named files).
 
 ## Recorded differences
 
@@ -289,7 +292,7 @@ current/max ranks without adding a platform-sensitive ABI structure.
 - Reworked How To Play into a two-column control/action table for D-Pad, A, B,
   Start, and Select+Start.
 - Added a dedicated plus-sign glyph so the emergency-exit control is rendered
-  correctly by the embedded Zinc host font.
+  correctly by the menu font.
 - Added a dedicated hyphen glyph and corrected the control label to `D-PAD`.
 
 ### 2026-11-27 — Throttled Enhanced commando dialogue
@@ -671,4 +674,22 @@ coyotes the medians are 10.5 and 7.4 min.
   H.OS profile into `zinc/platform/`.
 - Removed one computer's paths from the build script: the toolchain is named by
   `SF3500_TC`, or in the ignored `zinc/build.local.sh`.
-- Rewrote the top-level README. The built program did not change.
+- Rewrote the top-level README.
+
+### 2026-12-01 — The rest of the game moved into Zinc
+
+- Moved everything the C host drew into Zinc (`zombie_draw.zc`): every sprite,
+  the HUD, the launcher, settings, high score, pause, game over and upgrade
+  panels, the 5x7 menu font, the original game's font, and the speech bubble
+  with its 202 lines (`zombie_dialogue.zc`).
+- Moved the saved settings and best scores (`zombie_store.zc`): the formats, the
+  defaults, the clamping and the "keep the higher score" rule.
+- The C host went from about 1,600 to about 780 lines. Three small primitives
+  were added to it for this (a tinted sprite, a one-colour glyph, and read/write
+  of a named file); the rest is what was already there.
+- Checked against the C code it replaced: every frame of an 8,000-frame
+  Enhanced run and a 500-frame menu tour hash the same, 5,285 drawing calls
+  across wide parameter sweeps (every sprite, menu, dialogue line, font
+  character and number) produce identical screens, and 523 settings and score
+  cases (damaged and old-format files included) give identical values and
+  identical file bytes. All 281 gameplay checks pass.

@@ -1,0 +1,842 @@
+///////////////////////////////////////////////////////////////////////////////
+// Zombie Attack: drawing
+//
+// Based on Zombie Attack by Kamil Pawlowski (2009).
+// Modified version, 2026: Copyright (C) 2026 AthruZ (Kryptikone316)
+// SPDX-License-Identifier: GPL-3.0-or-later
+// No warranty. See LICENSE and NOTICE.md.
+//
+// Everything that decides what a picture looks like is here, in Zinc: how a
+// zombie, the commando or a pickup is cut from its sheet, the HUD, the menus
+// and panels, both fonts and the speech bubble. zombie_host.c supplies only the
+// pixel operations underneath (fill a rectangle, copy part of a sheet, with a
+// flip or a tint, or as a one-colour silhouette) and the screen they land on.
+///////////////////////////////////////////////////////////////////////////////
+
+import "base/types"
+import "zombie_dialogue"
+import "zombie_text"
+
+public [name="c"]
+import func zombie_host_fill (int, int, int, int, int)
+import func zombie_host_sprite (int, int, int, int, int, int, int, int)
+import func zombie_host_sprite_tinted (int, int, int, int, int, int, int, int, int)
+import func zombie_host_glyph (int, int, int, int, int, int, int, int)
+end
+
+// Asset slots; these match asset_names in zombie_host.c.
+public equ art farm = 0
+public equ art commando = 1
+public equ art zombie = 2
+public equ art bullet = 3
+public equ art pickup health = 4
+public equ art pickup damage = 5
+public equ art status damage = 6
+public equ art status poison = 7
+public equ art status cripple = 8
+public equ art chicken = 9
+public equ art pig = 10
+public equ art sheep = 11
+public equ art goat = 12
+public equ art cow = 13
+public equ art llama = 14
+public equ art unicorn = 15
+public equ art pickup speed = 16
+public equ art pickup rapid = 17
+public equ art status speed = 18
+public equ art status rapid = 19
+public equ art cow pie = 20
+public equ art crow = 21
+public equ art rescue pig = 22
+public equ art wolf = 23
+public equ art dog = 24
+public equ art pickup ammo = 25
+public equ art mower = 26
+public equ art chipper = 27
+public equ art squirrel = 28
+public equ art bad nut = 29
+public equ art icon = 30
+public equ art yeti = 31
+public equ art farmer = 32
+public equ art sky = 33
+public equ art sunmoon = 34
+public equ art font = 35
+public equ art coyote = 36
+public equ art rabbit = 37
+public equ art corpses = 38
+public equ art yeti ally = 39
+
+// Colours are RGB565.
+equ colour white = 65535
+equ colour black = 0
+equ colour yellow = 65504
+equ colour red = 63488
+equ colour orange = 64480
+equ colour green = 2016
+equ colour hud bar = 8452
+equ colour panel = 20960
+equ colour selected = 16904
+equ colour dog life = 9637
+equ colour nut pulse = 34784
+
+///////////////////////////////////////////////////////////////////////////////
+// The 5x7 menu font
+///////////////////////////////////////////////////////////////////////////////
+
+// 45 glyphs of 5 columns by 7 rows, one character each, 1 for a lit pixel:
+// A to Z, 0 to 9, then + - ! ' . ? : , /
+equ font bits = "011101000110001111111000110001100011111010001100011111010001100011111001111100001000010000100001000001111111101000110001100011000110001111101111110000100001111010000100001111111111100001000011110100001000010000011111000010000101111000110001011111000110001100011111110001100011000111111001000010000100001000010011111001110001000010000100001000010011101000110010101001100010100100101000110000100001000010000100001000011111100011101110101101011000110001100011000111001101011001110001100011000101110100011000110001100011000101110111101000110001111101000010000100000111010001100011000110101100100110111110100011000111110101001001010001011111000010000011100000110001111101111100100001000010000100001000010010001100011000110001100011000101110100011000110001100011000101010001001000110001100011010110101110111000110001100010101000100010101000110001100011000101010001000010000100001001111100001000100010001000100001111101110100011000110001100011000101110001000110000100001000010000100011100111010001000010001000100010001111111110000010000101110000010000111110000100011001010100101111100010000101111110000100001111000001000011111001110100001000011110100011000101110111110000100010001000100001000010000111010001100010111010001100010111001110100011000101111000010000101110000000010000100111110010000100000000000000000000001111100000000000000000100001000010000100001000000000100001000010000000000000000000000000000000000000000000000000000000000010001110100010000100010001000000000100000000010000000000000010000000000000000000000000000000000100001000100000001000010001000100010001000010000"
+equ glyph cells = 35
+equ glyph advance = 6
+
+func font index (c: int): int
+	if c >= 65 && c <= 90
+		return c - 65
+	end
+	if c >= 48 && c <= 57
+		return 26 + c - 48
+	end
+	if c == 43
+		return 36
+	end
+	if c == 45
+		return 37
+	end
+	if c == 33
+		return 38
+	end
+	if c == 39
+		return 39
+	end
+	if c == 46
+		return 40
+	end
+	if c == 63
+		return 41
+	end
+	if c == 58
+		return 42
+	end
+	if c == 44
+		return 43
+	end
+	if c == 47
+		return 44
+	end
+	return -1
+end
+
+func paint glyph (index: int, x: int, y: int, scale: int, colour: int)
+	def cell = index * glyph cells
+	def row = 0
+	def column: int
+	while row < 7
+		column = 0
+		while column < 5
+			if font bits[cell + row * 5 + column]:int == 49
+				zombie_host_fill (x + column * scale, y + row * scale, scale, scale,
+					colour)
+			end
+			++column
+		end
+		++row
+	end
+end
+
+// Draws count characters of text from first. Characters the font lacks leave a
+// gap of the same width.
+func paint text range (text: [] char, first: int, count: int, x: int, y: int,
+		scale: int, colour: int)
+	def at = first
+	def last = first + count
+	def index: int
+	while at < last
+		index = font index (text[at]:int)
+		if index >= 0
+			paint glyph (index, x, y, scale, colour)
+		end
+		x = x + glyph advance * scale
+		++at
+	end
+end
+
+public func paint label colour (text: [] char, x: int, y: int, scale: int,
+		colour: int)
+	paint text range (text, 0, text length (text), x, y, scale, colour)
+end
+
+public func paint label (text: [] char, x: int, y: int, scale: int)
+	paint label colour (text, x, y, scale, colour white)
+end
+
+// Each glyph is five columns wide with one column between glyphs.
+public func paint label centered (text: [] char, center x: int, y: int,
+		scale: int)
+	def width = (text length (text) * glyph advance - 1) * scale
+	paint label (text, center x - width / 2, y, scale)
+end
+
+// Returns the x that follows the number.
+public func paint label number (value: int, x: int, y: int, scale: int,
+		colour: int): int
+	def length = format number (value)
+	def at = 0
+	while at < length
+		paint glyph (font index (number codes[at]), x + at * glyph advance * scale,
+			y, scale, colour)
+		++at
+	end
+	return x + length * glyph advance * scale
+end
+
+func paint number (x: int, y: int, value: int)
+	paint label number (value, x, y, 1, colour white)
+end
+
+func paint number centered (center x: int, y: int, value: int, scale: int)
+	def width = format number (value) * glyph advance * scale
+	paint label number (value, center x - width / 2, y, scale, colour white)
+end
+
+///////////////////////////////////////////////////////////////////////////////
+// The original game's font (font.bmp, 7x14, as laid out in its s_font.c)
+///////////////////////////////////////////////////////////////////////////////
+
+equ classic width = 7
+equ classic height = 14
+equ classic upper = "QWERTYUIOPASDFGHJKLZXCVBNM"
+equ classic lower = "qwertyuiopasdfghjklzxcvbnm"
+// The third row runs 1234567890!?()<>,.;:' then the double quote, then @-=_+/
+equ classic symbols = "1234567890!?()<>,.;:'"
+equ classic quote column = 21
+equ classic after quote = "@-=_+/"
+
+func find character (text: [] char, c: int): int
+	def at = 0
+	while text[at]:int <> 0
+		if text[at]:int == c
+			return at
+		end
+		++at
+	end
+	return -1
+end
+
+func paint classic glyph (c: int, x: int, y: int, colour: int)
+	def row = 0
+	def column: int
+	if c == 0
+		return
+	end
+	column = find character (classic upper, c)
+	if column < 0
+		row = 1
+		column = find character (classic lower, c)
+	end
+	if column < 0
+		row = 2
+		column = find character (classic symbols, c)
+	end
+	if column < 0 && c == 34
+		column = classic quote column
+	end
+	if column < 0
+		column = find character (classic after quote, c)
+		if column >= 0
+			column = column + classic quote column + 1
+		end
+	end
+	if column < 0
+		return
+	end
+	zombie_host_glyph (art font, column * classic width, row * classic height,
+		classic width, classic height, x, y, colour)
+end
+
+// Returns the x that follows the text.
+public func classic text (text: [] char, x: int, y: int, colour: int): int
+	def at = 0
+	while text[at]:int <> 0
+		paint classic glyph (text[at]:int, x, y, colour)
+		x = x + classic width
+		++at
+	end
+	return x
+end
+
+public func classic text centered (text: [] char, center x: int, y: int,
+		colour: int)
+	def width = text length (text) * classic width + 1
+	classic text (text, center x - width / 2, y, colour)
+end
+
+public func classic number (value: int, x: int, y: int, colour: int): int
+	def length = format number (value)
+	def at = 0
+	while at < length
+		paint classic glyph (number codes[at], x, y, colour)
+		x = x + classic width
+		++at
+	end
+	return x
+end
+
+///////////////////////////////////////////////////////////////////////////////
+// Things on the field. Each is given the point where it stands.
+///////////////////////////////////////////////////////////////////////////////
+
+public func paint yeti (x: int, y: int)
+	zombie_host_sprite (art yeti, 0, 0, 40, 48, x - 20, y - 48, 0)
+end
+
+public func paint farmer (x: int, y: int)
+	// Only the upper body is exposed; the lower sprite edge stays hidden
+	// behind the tractor silhouette baked into the farm background.
+	zombie_host_sprite (art farmer, 0, 0, 32, 30, x - 16, y - 40, 0)
+end
+
+public func paint laser (x: int, y: int, direction: int, stop x: int)
+	def start: int
+	def width: int
+	def beam = y - 46
+	if direction == 0
+		start = stop x
+		width = x - stop x
+	else
+		start = x
+		width = stop x - x
+	end
+	if width <= 0
+		return
+	end
+	zombie_host_fill (start, beam - 1, width, 1, colour red)
+	zombie_host_fill (start, beam, width, 1, colour orange)
+end
+
+// Sheets face right; a flip turns whatever faces left (direction 0).
+func facing left (direction: int): int
+	if direction == 0
+		return 1
+	end
+	return 0
+end
+
+public func paint player (x: int, y: int, frame: int, direction: int,
+		state: int)
+	def sx: int
+	def sy: int
+	def width: int
+	if state == 2
+		sx = (frame & 1) * 57
+		sy = 146
+		width = 57
+	elsif state == 1
+		sx = (frame & 7) * 48
+		sy = 0
+		width = 48
+	else
+		sx = (frame % 3) * 48
+		sy = 73
+		width = 48
+	end
+	zombie_host_sprite (art commando, sx, sy, width, 73, x - width / 2, y - 73,
+		facing left (direction))
+end
+
+public func paint player status (x: int, y: int, damage: int, poison: int,
+		cripple: int, speed: int, rapid: int)
+	def slot = 0
+	def count = damage + poison + cripple + speed + rapid
+	def start = x - count * 12
+	if damage <> 0
+		zombie_host_sprite (art status damage, 0, 0, 24, 24, start + slot * 24,
+			y - 98, 0)
+		++slot
+	end
+	if poison <> 0
+		zombie_host_sprite (art status poison, 0, 0, 24, 24, start + slot * 24,
+			y - 98, 0)
+		++slot
+	end
+	if cripple <> 0
+		zombie_host_sprite (art status cripple, 0, 0, 24, 24, start + slot * 24,
+			y - 98, 0)
+		++slot
+	end
+	if speed <> 0
+		zombie_host_sprite (art status speed, 0, 0, 24, 24, start + slot * 24,
+			y - 98, 0)
+		++slot
+	end
+	if rapid <> 0
+		zombie_host_sprite (art status rapid, 0, 0, 24, 24, start + slot * 24,
+			y - 98, 0)
+	end
+end
+
+// Types 0 to 2 are the people, from 3 up the farm animals and the crow.
+// Mutation tints the picture.
+public func paint zombie (type: int, mutation: int, x: int, y: int, frame: int,
+		dying: int, hit: int, direction: int)
+	def asset = art zombie
+	def sx = 0
+	def sy = 0
+	def width = 48
+	def height = 73
+	def person: int
+	if type >= 3
+		if type == 3
+			asset = art chicken
+			width = 32
+			height = 32
+		elsif type == 4
+			asset = art pig
+			width = 48
+			height = 36
+		elsif type == 5
+			asset = art sheep
+			width = 56
+			height = 42
+		elsif type == 6
+			asset = art goat
+			width = 52
+			height = 40
+		elsif type == 7
+			asset = art cow
+			width = 64
+			height = 48
+		elsif type == 8
+			asset = art llama
+			width = 60
+			height = 44
+		elsif type == 9
+			asset = art unicorn
+			width = 64
+			height = 48
+		else
+			asset = art crow
+			width = 32
+			height = 32
+			if type == 10
+				sx = (frame & 1) * 32
+			end
+		end
+	else
+		person = type % 3
+		if dying <> 0
+			sx = (frame % 3) * 84
+			sy = person * 146 + 73
+			width = 84
+		else
+			sx = (frame & 1) * 48
+			sy = person * 146
+		end
+	end
+	zombie_host_sprite_tinted (asset, sx, sy, width, height, x - width / 2,
+		y - height, facing left (direction), mutation)
+	if hit <> 0
+		zombie_host_fill (x - 3, y - 46, 6, 6, colour red)
+	end
+end
+
+public func paint pickup (type: int, x: int, y: int, pulse: int)
+	def asset: int
+	if type == 0
+		asset = art pickup health
+	elsif type == 1
+		asset = art pickup damage
+	elsif type == 2
+		asset = art pickup speed
+	elsif type == 3
+		asset = art pickup rapid
+	else
+		asset = art pickup ammo
+	end
+	if pulse <> 0
+		zombie_host_fill (x - 14, y - 14, 28, 1, colour yellow)
+	end
+	zombie_host_sprite (asset, 0, 0, 24, 24, x - 12, y - 12, 0)
+end
+
+public func paint cow pie (x: int, y: int, pulse: int)
+	if pulse <> 0
+		zombie_host_fill (x - 14, y - 10, 28, 1, colour green)
+	end
+	zombie_host_sprite (art cow pie, 0, 0, 24, 16, x - 12, y - 8, 0)
+end
+
+public func paint pig (x: int, y: int, carried: int, hit: int)
+	zombie_host_sprite (art rescue pig, 0, 0, 32, 28, x - 16, y - 28, 0)
+	if carried <> 0
+		zombie_host_fill (x - 12, y - 31, 24, 2, colour yellow)
+	end
+	if hit <> 0
+		zombie_host_fill (x - 4, y - 30, 8, 5, colour red)
+	end
+end
+
+public func paint wolf (x: int, y: int, frame: int, direction: int, hit: int)
+	zombie_host_sprite (art wolf, (frame & 1) * 64, 0, 64, 48, x - 32, y - 48,
+		facing left (direction))
+	if hit <> 0
+		zombie_host_fill (x - 5, y - 36, 10, 6, colour red)
+	end
+end
+
+public func paint dog (x: int, y: int, frame: int, direction: int, life: int,
+		max life: int, hit: int)
+	zombie_host_sprite (art dog, (frame & 1) * 64, 0, 64, 40, x - 32, y - 40,
+		facing left (direction))
+	// A muted, two-pixel bar keeps the companion readable without becoming a
+	// second HUD element.
+	zombie_host_fill (x - 24, y - 53, 48, 3, colour selected)
+	if max life > 0 && life > 0
+		zombie_host_fill (x - 24, y - 53, 48 * life / max life, 2, colour dog life)
+	end
+	if hit <> 0
+		zombie_host_fill (x - 6, y - 31, 12, 6, colour red)
+	end
+end
+
+public func paint bullet (x: int, y: int, direction: int)
+	// The original 12x3 sheet holds two 6x3 red bullets: right-facing at x=0
+	// and left-facing at x=6.
+	def sx = 6
+	if direction <> 0
+		sx = 0
+	end
+	zombie_host_sprite (art bullet, sx, 0, 6, 3, x - 3, y - 46, 0)
+end
+
+public func paint mower (x: int, y: int, direction: int)
+	zombie_host_sprite (art mower, 0, 0, 64, 32, x - 32, y - 32,
+		facing left (direction))
+	zombie_host_fill (x - 34, y - 3, 68, 2, colour green)
+end
+
+public func paint chipper (x: int, y: int, direction: int)
+	zombie_host_sprite (art chipper, 0, 0, 64, 32, x - 32, y - 32,
+		facing left (direction))
+end
+
+public func paint squirrel (x: int, y: int, frame: int, direction: int)
+	zombie_host_sprite (art squirrel, (frame & 1) * 48, 0, 48, 40, x - 24, y - 40,
+		facing left (direction))
+end
+
+public func paint bad nut (x: int, y: int, pulse: int)
+	if pulse <> 0
+		zombie_host_fill (x - 10, y - 10, 20, 1, colour nut pulse)
+	end
+	zombie_host_sprite (art bad nut, 0, 0, 16, 16, x - 8, y - 8, 0)
+end
+
+///////////////////////////////////////////////////////////////////////////////
+// The Enhanced HUD, menus and panels
+///////////////////////////////////////////////////////////////////////////////
+
+func paint time icon (x: int, y: int, night: int)
+	if night == 0
+		zombie_host_fill (x + 5, y + 4, 8, 8, colour yellow)
+		zombie_host_fill (x + 7, y, 4, 16, colour yellow)
+		zombie_host_fill (x, y + 6, 18, 4, colour yellow)
+		zombie_host_fill (x + 2, y + 2, 3, 3, colour yellow)
+		zombie_host_fill (x + 13, y + 2, 3, 3, colour yellow)
+		zombie_host_fill (x + 2, y + 11, 3, 3, colour yellow)
+		zombie_host_fill (x + 13, y + 11, 3, 3, colour yellow)
+	else
+		// Cut a dark crescent from a pale moon, in the HUD bar's colour.
+		zombie_host_fill (x + 4, y + 1, 11, 14, colour yellow)
+		zombie_host_fill (x + 9, y, 9, 14, colour hud bar)
+		zombie_host_fill (x + 3, y + 4, 4, 7, colour yellow)
+	end
+end
+
+public func paint hud (score: int, life: int, level: int, night: int,
+		count: int, rescue active: int, pigs saved: int, ammo: int,
+		ammo max: int)
+	zombie_host_fill (0, 0, 640, 39, colour hud bar)
+	paint label ("ZOMBIE ATTACK", 6, 4, 1)
+	paint label ("AMMO", 170, 4, 1)
+	paint label number (ammo, 200, 4, 1, colour white)
+	paint label ("SCORE", 265, 4, 1)
+	paint label number (score, 302, 4, 1, colour white)
+	paint label ("LIFE", 395, 4, 1)
+	paint label number (life, 425, 4, 1, colour white)
+	paint label ("LVL", 490, 4, 1)
+	paint label number (level, 514, 4, 1, colour white)
+	paint time icon (8, 22, night)
+	if rescue active <> 0
+		paint label ("PIG", 95, 25, 1)
+		paint number (119, 25, pigs saved)
+		paint label ("3", 131, 25, 1)
+	elsif night <> 0
+		paint label ("NIGHT", 32, 25, 1)
+	else
+		paint label ("DAY", 32, 25, 1)
+	end
+	paint label ("Z", 560, 25, 1)
+	paint number (570, 25, count)
+end
+
+func menu entry (text: [] char, x: int, y: int, scale: int, lit: int,
+		bar left: int, bar width: int, bar height: int)
+	if lit <> 0
+		zombie_host_fill (bar left, y - 5, bar width, bar height, colour selected)
+	end
+	paint label (text, x, y, scale)
+end
+
+public func paint launcher (selected: int)
+	def i = 0
+	zombie_host_fill (86, 44, 468, 392, colour hud bar)
+	zombie_host_fill (91, 49, 458, 382, colour panel)
+	zombie_host_sprite (art icon, 0, 0, 48, 48, 116, 68, 0)
+	paint label ("ZOMBIE ATTACK", 190, 73, 2)
+	paint label ("MAIN MENU", 204, 105, 2)
+	while i < 6
+		def y = 130 + i * 38
+		if i == selected
+			zombie_host_fill (155, y - 5, 330, 31, colour selected)
+		end
+		if i == 0
+			paint label ("PLAY CLASSIC GAME", 175, y, 2)
+		elsif i == 1
+			paint label ("PLAY ENHANCED GAME", 175, y, 2)
+		elsif i == 2
+			paint label ("SETTINGS", 175, y, 2)
+		elsif i == 3
+			paint label ("HIGH SCORES", 175, y, 2)
+		elsif i == 4
+			paint label ("HOW TO PLAY", 175, y, 2)
+		else
+			paint label ("EXIT GAME", 175, y, 2)
+		end
+		++i
+	end
+	paint label ("A SELECT   B BACK", 176, 365, 2)
+	paint label ("SELECT START EXIT", 170, 400, 2)
+end
+
+public func paint high scores (selected: int, classic: int, enhanced: int)
+	def i = 0
+	zombie_host_fill (96, 55, 448, 370, colour hud bar)
+	zombie_host_fill (101, 60, 438, 360, colour panel)
+	paint label ("HIGH SCORES", 254, 92, 2)
+	while i < 5
+		def y = 135 + i * 48
+		if i == selected
+			zombie_host_fill (135, y - 5, 365, 31, colour selected)
+		end
+		if i == 0
+			paint label ("CLASSIC BEST SCORE", 150, y, 2)
+			paint label number (classic, 430, y - 1, 2, colour white)
+		elsif i == 1
+			paint label ("RESET CLASSIC SCORE", 150, y, 2)
+		elsif i == 2
+			paint label ("ENHANCED BEST SCORE", 150, y, 2)
+			paint label number (enhanced, 430, y - 1, 2, colour white)
+		elsif i == 3
+			paint label ("RESET ENHANCED SCORE", 150, y, 2)
+		else
+			paint label ("BACK", 150, y, 2)
+		end
+		++i
+	end
+	paint label ("A SELECT   B BACK", 174, 370, 2)
+	paint label ("START ALSO BACK", 184, 398, 1)
+end
+
+public func paint settings (selected: int, sound: int, music: int, global: int,
+		speech: int)
+	def i = 0
+	zombie_host_fill (96, 55, 448, 370, colour hud bar)
+	zombie_host_fill (101, 60, 438, 360, colour panel)
+	paint label ("SETTINGS", 230, 92, 2)
+	while i < 5
+		def y = 140 + i * 42
+		if i == selected
+			zombie_host_fill (145, y - 5, 350, 31, colour selected)
+		end
+		if i == 0
+			paint label ("SOUND VOLUME", 164, y, 2)
+			paint label number (sound, 455, y - 1, 2, colour white)
+		elsif i == 1
+			paint label ("MUSIC VOLUME", 164, y, 2)
+			paint label number (music, 455, y - 1, 2, colour white)
+		elsif i == 2
+			paint label ("GLOBAL VOLUME", 164, y, 2)
+			paint label number (global, 455, y - 1, 2, colour white)
+		elsif i == 3
+			paint label ("ENHANCED SPEECH", 164, y, 2)
+			if speech <> 0
+				paint label ("ON", 455, y, 2)
+			else
+				paint label ("OFF", 455, y, 2)
+			end
+		else
+			paint label ("BACK", 164, y, 2)
+		end
+		++i
+	end
+	paint label ("LEFT RIGHT CHANGE", 155, 365, 2)
+	paint label ("A B BACK", 174, 385, 2)
+	paint label ("MUSIC IS STORED FOR FUTURE", 145, 405, 1)
+end
+
+public func paint pause (selected: int, upgrade waiting: int)
+	def count = 2
+	def i = 0
+	def y: int
+	if upgrade waiting <> 0
+		count = 3
+	end
+	zombie_host_fill (175, 150, 290, 190, colour black)
+	paint label ("PAUSED", 260, 166, 2)
+	while i < count
+		y = 205 + i * 34
+		if i == selected
+			zombie_host_fill (195, y - 7, 250, 28, colour selected)
+		end
+		if i == count - 1
+			// The long final entry is set small so it fits the panel.
+			paint label ("EXIT TO MAIN MENU", 215, y + 3, 1)
+		elsif i == 0
+			paint label ("RESUME", 215, y, 2)
+		else
+			paint label ("CHOOSE UPGRADE", 215, y, 2)
+		end
+		++i
+	end
+	paint label ("A SELECT", 205, 318, 1)
+	paint label ("START RESUME", 305, 318, 1)
+end
+
+// Enhanced only: a cancelled level-up offer is kept until it is taken.
+public func paint upgrade waiting
+	paint label colour ("UPGRADE WAITING: PRESS START", 225, 25, 1, colour yellow)
+end
+
+public func paint game over (score: int, selected: int)
+	def i = 0
+	def y: int
+	zombie_host_fill (130, 145, 380, 240, colour black)
+	paint label ("GAME OVER", 266, 165, 2)
+	paint label ("SCORE", 290, 205, 2)
+	paint number centered (320, 230, score, 2)
+	while i < 2
+		y = 275 + i * 30
+		if i == selected
+			zombie_host_fill (200, y - 3, 240, 21, colour selected)
+		end
+		if i == 0
+			paint label ("TRY AGAIN", 220, y, 1)
+		else
+			paint label ("EXIT TO MAIN MENU", 220, y, 1)
+		end
+		++i
+	end
+	paint label ("A SELECT", 238, 350, 1)
+end
+
+///////////////////////////////////////////////////////////////////////////////
+// The speech bubble
+///////////////////////////////////////////////////////////////////////////////
+
+// Bubble text is drawn at twice the font size and wrapped to this width, which
+// keeps the longest line from spreading across the screen.
+equ bubble columns = 28
+equ bubble rows = 4
+equ bubble row height = 18
+
+// Where each wrapped row came from: which of the two lines, and the stretch of
+// it that the row shows.
+def bubble source: [bubble rows] int
+def bubble start: [bubble rows] int
+def bubble length: [bubble rows] int
+
+// Wraps one line into rows after the first count. Returns the new count.
+func wrap bubble line (text: [] char, source: int, count: int): int
+	def total = text length (text)
+	def at = 0
+	def length: int
+	while at < total && count < bubble rows
+		length = total - at
+		if length > bubble columns
+			length = bubble columns
+			while length > 0 && text[at + length]:int <> 32
+				--length
+			end
+			if length == 0
+				length = bubble columns
+			end
+		end
+		bubble source[count] = source
+		bubble start[count] = at
+		bubble length[count] = length
+		++count
+		at = at + length
+		while text[at]:int == 32
+			++at
+		end
+	end
+	return count
+end
+
+// The bubble for a line of speech, above the speaker at x, y.
+public func paint dialogue (id: int, x: int, y: int)
+	def first: [] char
+	def second: [] char
+	def rows: int
+	def columns = 0
+	def width: int
+	def height: int
+	def left: int
+	def top: int
+	def i = 0
+	if id <= 0 || id >= dialogue count
+		return
+	end
+	first = dialogue first line (id)
+	second = dialogue second line (id)
+	rows = wrap bubble line (first, 1, 0)
+	rows = wrap bubble line (second, 2, rows)
+	while i < rows
+		if bubble length[i] > columns
+			columns = bubble length[i]
+		end
+		++i
+	end
+	width = columns * 12 - 2 + 20
+	if width < 150
+		width = 150
+	end
+	height = rows * bubble row height + 10
+	left = x - width / 2
+	if left < 5
+		left = 5
+	end
+	if left + width > 635
+		left = 635 - width
+	end
+	// The bubble grows upwards, clear of the status icons over the head.
+	top = y - 107 - height
+	if top < 42
+		top = 42
+	end
+	zombie_host_fill (left, top, width, height, colour black)
+	zombie_host_fill (left + 2, top + 2, width - 4, height - 4, colour yellow)
+	i = 0
+	while i < rows
+		if bubble source[i] == 1
+			paint text range (first, bubble start[i], bubble length[i], left + 10,
+				top + 8 + i * bubble row height, 2, colour black)
+		else
+			paint text range (second, bubble start[i], bubble length[i], left + 10,
+				top + 8 + i * bubble row height, 2, colour black)
+		end
+		++i
+	end
+	zombie_host_fill (x - 5, top + height, 10, 3, colour black)
+	zombie_host_fill (x - 2, top + height + 3, 4, 3, colour black)
+end

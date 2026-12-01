@@ -1,0 +1,118 @@
+///////////////////////////////////////////////////////////////////////////////
+// Zombie Attack: saved settings and scores
+//
+// Based on Zombie Attack by Kamil Pawlowski (2009).
+// Modified version, 2026: Copyright (C) 2026 AthruZ (Kryptikone316)
+// SPDX-License-Identifier: GPL-3.0-or-later
+// No warranty. See LICENSE and NOTICE.md.
+//
+// The game keeps a few whole numbers in text files in its data folder: a line
+// such as "5 5 5 1" for the settings, "424 4422" for the best scores. zombie_host.c
+// only moves the text to and from the named file; reading and writing the
+// numbers is here.
+///////////////////////////////////////////////////////////////////////////////
+
+import "base/types"
+import "zombie_text"
+
+public [name="c"]
+import func zombie_host_file_read ([] char, [] char, int): int
+import func zombie_host_file_write ([] char, [] char): int
+end
+
+equ file text size = 64
+
+// What a file held, or is to hold.
+public def stored value: [4] int
+
+def file text: [file text size] char
+def read position: int
+
+func is space (c: int): int
+	if c == 32 || c == 9 || c == 10 || c == 13
+		return 1
+	end
+	return 0
+end
+
+func is digit (c: int): int
+	if c >= 48 && c <= 57
+		return 1
+	end
+	return 0
+end
+
+// Reads a whole number from file text, as scanf's %d does: after any white
+// space, an optional sign and digits. Returns 1 and puts it in number read
+// when there is one.
+def number read: int
+
+func read number: int
+	def sign = 1
+	def value = 0
+	def digits = 0
+	while is space (file text[read position]:int) <> 0
+		++read position
+	end
+	if file text[read position]:int == 45
+		sign = -1
+		++read position
+	elsif file text[read position]:int == 43
+		++read position
+	end
+	while is digit (file text[read position]:int) <> 0
+		value = value * 10 + file text[read position]:int - 48
+		++digits
+		++read position
+	end
+	number read = sign * value
+	if digits > 0
+		return 1
+	end
+	return 0
+end
+
+// Reads up to wanted whole numbers from the file called name into stored value.
+// Returns how many it found: none if the file is missing.
+public func read stored values (name: [] char, wanted: int): int
+	def found = 0
+	if zombie_host_file_read (name, file text, file text size) < 0
+		return 0
+	end
+	read position = 0
+	while found < wanted && found < 4
+		if read number == 0
+			break
+		end
+		stored value[found] = number read
+		++found
+	end
+	return found
+end
+
+// Writes the first count numbers of stored value to the file called name, on one
+// line.
+public func write stored values (name: [] char, count: int)
+	def at = 0
+	def value = 0
+	def length: int
+	def i: int
+	while value < count && value < 4
+		if value > 0
+			file text[at] = 32:char
+			++at
+		end
+		length = format number (stored value[value])
+		i = 0
+		while i < length && at < file text size - 2
+			file text[at] = number codes[i]:char
+			++at
+			++i
+		end
+		++value
+	end
+	file text[at] = 10:char
+	++at
+	file text[at] = 0:char
+	zombie_host_file_write (name, file text)
+end

@@ -86,14 +86,26 @@ source into C. The script then compiles that C with the MIPS toolchain and links
 it with a small C host:
 
 ```
-zombie_game.zc  --zc-->  zombie_game.c  --MIPS gcc-->  zombie-attack.mipsel
-                         zombie_host.c and the SF3500 glue --^
+zinc/src/*.zc  --zc-->  zombie_game.c  --MIPS gcc-->  zombie-attack.mipsel
+                        zombie_host.c and the SF3500 glue --^
 ```
 
-[`zombie_game.zc`](zinc/src/zombie_game.zc) holds the rules of both games, the
-menus' logic and the main loop. [`zombie_host.c`](zinc/src/zombie_host.c)
-provides display, input, timing, sound and file access, and still draws parts of
-the screen such as the Enhanced HUD, several menus and the dialogue bubbles.
+Nearly all of the game is Zinc, about 8,500 lines in five files:
+
+| File | What it holds |
+|---|---|
+| [`zombie_game.zc`](zinc/src/zombie_game.zc) | The rules of both games, the menus' logic and the main loop |
+| [`zombie_draw.zc`](zinc/src/zombie_draw.zc) | Every picture: sprites, HUD, menus, panels, both fonts and the speech bubble |
+| [`zombie_dialogue.zc`](zinc/src/zombie_dialogue.zc) | What the commando says |
+| [`zombie_store.zc`](zinc/src/zombie_store.zc) | The saved settings and best scores |
+| [`zombie_text.zc`](zinc/src/zombie_text.zc) | Small text helpers |
+
+[`zombie_host.c`](zinc/src/zombie_host.c), about 800 lines, is left with what
+Zinc cannot do on its own: loading the art and sounds from their files, the
+screen and the pixel operations on it (fill, copy part of a sheet with a flip or
+a tint, or in one colour), the layer under the sprites, the sound mixer, the
+gamepad, the clock, and reading and writing a named file. The SF3500 display,
+sound and gamepad glue under it is C as well.
 
 The game imports one file from Zinc's library, `base/types`, for type and
 constant declarations. No Zinc library code is compiled into it, so nothing from

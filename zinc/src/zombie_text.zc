@@ -1,0 +1,59 @@
+///////////////////////////////////////////////////////////////////////////////
+// Zombie Attack: small text helpers
+//
+// Based on Zombie Attack by Kamil Pawlowski (2009).
+// Modified version, 2026: Copyright (C) 2026 AthruZ (Kryptikone316)
+// SPDX-License-Identifier: GPL-3.0-or-later
+// No warranty. See LICENSE and NOTICE.md.
+//
+// Strings are zero-ended arrays of characters, as in C.
+///////////////////////////////////////////////////////////////////////////////
+
+import "base/types"
+
+public func text length (text: [] char): int
+	def length = 0
+	while text[length]:int <> 0
+		++length
+	end
+	return length
+end
+
+// The decimal digits of value as characters, most significant first, in
+// number codes. Returns how many there are, counting a minus sign.
+public def number codes: [12] int
+
+public func format number (value: int): int
+	def length = 0
+	def rest = value
+	def position: int
+	def digit: int
+	if value < 0
+		length = 1
+	end
+	repeat
+		++length
+		rest = rest / 10
+		if rest == 0
+			break
+		end
+	end
+	position = length - 1
+	rest = value
+	repeat
+		digit = rest % 10
+		if digit < 0
+			digit = -digit
+		end
+		number codes[position] = 48 + digit
+		--position
+		rest = rest / 10
+		if rest == 0
+			break
+		end
+	end
+	if value < 0
+		number codes[0] = 45
+	end
+	return length
+end

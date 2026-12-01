@@ -2,8 +2,11 @@
 
 This is a Zinc-language rewrite of the original GPLv3 C/SDL Zombie Attack
 source. Zinc owns the game state, timers, movement, spawning, combat, score,
-upgrades, and main loop. A small C host layer supplies the proven SF3500/H.OS
-display, joystick, timing, and audio boundaries.
+upgrades, the main loop, every picture (the HUD, menus, sprites, both fonts and
+the speech bubble) and the saved settings and scores. A small C host layer
+supplies only what Zinc cannot do alone: loading the art and sounds, the pixel
+operations on the screen, sound mixing, the gamepad, the clock and reading and
+writing a named file.
 
 Controls:
 
