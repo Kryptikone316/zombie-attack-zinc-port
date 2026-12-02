@@ -30,7 +30,6 @@ import func zombie_host_wave_play (int, int)
 import func zombie_host_wave_stop (int)
 import func zombie_host_wave_playing (int): int
 import func zombie_host_present (int)
-import func zombie_host_sound (int)
 import func zombie_host_audio_pump (int)
 import func zombie_host_set_volumes (int, int, int)
 end
@@ -246,10 +245,17 @@ equ wave gun = 0
 equ wave zombie hit = 1
 equ wave groan = 2
 equ wave surround = 10
+// Only Enhanced Game plays these four.
+equ wave shot = 13
+equ wave pistol = 14
+equ wave hurt = 15
+equ wave chime = 16
+equ wave overheat = 17
 equ channel surround = 0
 equ channel zombie = 1
 equ channel hit = 2
 equ channel player = 3
+equ channel event = 4
 
 // RGB565
 equ colour red = 63488
@@ -329,6 +335,7 @@ equ pickup damage = 1
 equ pickup speed = 2
 equ pickup rapid = 3
 equ pickup ammo = 4
+equ pickup coolant = 5
 equ pig rescue bonus = 10
 equ pig rescue completion bonus = 50
 equ wolf defeat bonus = 50
@@ -347,6 +354,10 @@ def pig travel: [max rescue pigs] int
 def player frame: int
 def player frame time: int
 def player shoot time: int
+// Enhanced gun heat, in thousandths of a shot-sized unit; see ENHANCED GUN HEAT.
+def player gun heat: int
+def player gun jammed: int
+def player coolant time: int
 def player gun warm: int
 def player gun warm time: int
 def player gun overload time: int
@@ -653,6 +664,71 @@ func key pressed (keys: dword, mask: dword): int
 	return 0
 end
 
+// ENHANCED SOUND. Four things are heard: a shot (the rifle, or the weaker pistol
+// once the ammunition is gone), a zombie falling, anything struck or bitten, and
+// good news. Groans and the surrounding night or day are the Classic game's.
+equ enhanced groan limit = 5000
+equ enhanced surround limit = 40000
+// Choosing a groan must not change what the game does next, so sound has its
+// own random numbers.
+def sound random state: dword
+def enhanced groan time: int
+def enhanced surround time: int
+
+// 1 a zombie fell, 2 something was hit or bitten, 3 good news.
+func sound random number (limit: int): int
+	sound random state = sound random state * 1664525:d + 1013904223:d
+	return ((sound random state >> 16) % limit):int
+end
+
+func play cue (cue: int)
+	if cue == 1
+		zombie_host_wave_play (channel hit, wave zombie hit)
+	elsif cue == 2
+		zombie_host_wave_play (channel event, wave hurt)
+	elsif cue == 3
+		zombie_host_wave_play (channel event, wave chime)
+	elsif cue == 4
+		zombie_host_wave_play (channel event, wave overheat)
+	end
+end
+
+func play shot sound (pistol: int)
+	if pistol <> 0
+		zombie_host_wave_play (channel player, wave pistol)
+	else
+		zombie_host_wave_play (channel player, wave shot)
+	end
+end
+
+func zombies about: int
+	def i = 0
+	while i < max zombies
+		if zombie active[i] <> 0
+			return 1
+		end
+		++i
+	end
+	return 0
+end
+
+// A groan now and then while there is something to groan, and the original's
+// surrounding sounds at the same intervals.
+func update enhanced ambience (elapsed: int)
+	enhanced groan time += elapsed
+	if enhanced groan time > enhanced groan limit
+		if zombie_host_wave_playing (channel zombie) == 0 && zombies about <> 0
+			zombie_host_wave_play (channel zombie, wave groan + sound random number (8))
+		end
+		enhanced groan time = 0
+	end
+	enhanced surround time += elapsed
+	if enhanced surround time > enhanced surround limit
+		zombie_host_wave_play (channel surround, wave surround + sound random number (3))
+		enhanced surround time = 0
+	end
+end
+
 func say dialogue (id: int)
 	if enhanced mode == 0 || dialogue enabled == 0 || dialogue time > 0
 		return
@@ -939,6 +1015,8 @@ func say pickup dialogue (pickup kind: int)
 		say dialogue quad (47, 48, 139, 140)
 	elsif pickup kind == pickup speed
 		say dialogue quad (49, 50, 141, 142)
+	elsif pickup kind == pickup coolant
+		say dialogue quad (203, 204, 205, 206)
 	else
 		say dialogue quad (51, 52, 143, 144)
 	end
@@ -1029,6 +1107,12 @@ func reset game
 	player frame = 0
 	player frame time = 0
 	player shoot time = 0
+	player gun heat = 0
+	player gun jammed = 0
+	player coolant time = 0
+	sound random state = random state + 12345:d
+	enhanced groan time = 0
+	enhanced surround time = enhanced surround limit
 	player gun warm = 0
 	player gun warm time = 0
 	player gun overload time = 0
@@ -2120,6 +2204,71 @@ func player attack delay: int
 	return delay
 end
 
+// ENHANCED GUN HEAT
+//
+// The rifle heats with every shot and cools all the time. A full gun jams and
+// stays jammed, cooling twice as fast, until it is down to 40 percent. MORE
+// SHOTS raises the most heat the gun can hold. The faster the gun fires, the
+// more heat each shot makes, but less than in proportion, so FAST SHOOT still
+// fires more in a burst. The pistol makes little heat. A coolant crate cuts the
+// heat of each shot to two fifths and doubles the cooling for a while.
+equ gun heat base = 100000
+equ gun heat per rank = 20000
+equ gun cool rate = 16000
+equ gun release percent = 40
+equ coolant duration = 12000
+
+func gun heat max: int
+	return gun heat base + gun heat per rank * upgrade rank (1)
+end
+
+func gun heat per shot (pistol: int): int
+	def heat = 2000
+	if pistol == 0
+		heat += 25 * player attack delay
+	end
+	if player coolant time > 0
+		heat = heat * 2 / 5
+	end
+	return heat
+end
+
+func add gun heat (pistol: int)
+	player gun heat += gun heat per shot (pistol)
+	if player gun heat >= gun heat max
+		player gun heat = gun heat max
+		if player gun jammed == 0
+			player gun jammed = 1
+			play cue (4)
+			if random number (3) == 0
+				say dialogue trio (207, 208, 209)
+			end
+		end
+	end
+end
+
+func update gun heat (elapsed: int)
+	def cooling = gun cool rate
+	if player coolant time > 0
+		player coolant time -= elapsed
+		if player coolant time < 0
+			player coolant time = 0
+		end
+		cooling *= 2
+	end
+	if player gun jammed <> 0
+		cooling *= 2
+	end
+	player gun heat -= cooling * elapsed / 1000
+	if player gun heat < 0
+		player gun heat = 0
+	end
+	if player gun jammed <> 0 &&
+	   player gun heat * 100 <= gun heat max * gun release percent
+		player gun jammed = 0
+	end
+end
+
 func player movement speed: int
 	def speed = player speed
 	if player speed boost time > 0
@@ -2155,12 +2304,18 @@ func spawn pickup
 		pickup type[i] = pickup health
 	elsif player ammo <= player ammo max / 3 || roll < 55
 		pickup type[i] = pickup ammo
-	elsif roll < 75
+	elsif player gun heat * 2 >= gun heat max && player coolant time == 0 &&
+	      random number (100) < 30
+		// A hot gun is likelier to find the coolant it needs.
+		pickup type[i] = pickup coolant
+	elsif roll < 73
 		pickup type[i] = pickup health
-	elsif roll < 88
+	elsif roll < 83
 		pickup type[i] = pickup damage
-	elsif roll < 96
+	elsif roll < 90
 		pickup type[i] = pickup speed
+	elsif roll < 96
+		pickup type[i] = pickup coolant
 	else
 		pickup type[i] = pickup rapid
 	end
@@ -2251,7 +2406,7 @@ func update pickups (elapsed: int)
 		player poison tick time -= elapsed
 		if player poison tick time <= 0
 			player poison tick time += 1000
-			zombie_host_sound (2)
+			play cue (2)
 			harm commando (1, blow by poison)
 		end
 		if player poison time <= 0
@@ -2302,24 +2457,30 @@ func update pickups (elapsed: int)
 							end
 							start regrowth
 							pickup active[i] = 0
-							zombie_host_sound (3)
+							play cue (3)
 							say pickup dialogue (pickup type[i])
 						end
 					elsif pickup type[i] == pickup damage
 						player damage boost = 5
 						player damage boost time = 12000
 						pickup active[i] = 0
-						zombie_host_sound (3)
+						play cue (3)
 						say pickup dialogue (pickup type[i])
 					elsif pickup type[i] == pickup speed
 						player speed boost time = 12000
 						pickup active[i] = 0
-						zombie_host_sound (3)
+						play cue (3)
 						say pickup dialogue (pickup type[i])
 					elsif pickup type[i] == pickup rapid
 						player rapid time = 12000
 						pickup active[i] = 0
-						zombie_host_sound (3)
+						play cue (3)
+						say pickup dialogue (pickup type[i])
+					elsif pickup type[i] == pickup coolant
+						player coolant time = coolant duration
+						player gun heat /= 2
+						pickup active[i] = 0
+						play cue (3)
 						say pickup dialogue (pickup type[i])
 					else
 						if player ammo < player ammo max
@@ -2328,7 +2489,7 @@ func update pickups (elapsed: int)
 								player ammo = player ammo max
 							end
 							pickup active[i] = 0
-							zombie_host_sound (3)
+							play cue (3)
 							say pickup dialogue (pickup type[i])
 						end
 					end
@@ -2369,7 +2530,7 @@ func update cow pies (elapsed: int)
 				dy = absolute (cow pie y[i] - player y)
 				if dx < 20 && dy < 18
 					cow pie active[i] = 0
-					zombie_host_sound (2)
+					play cue (2)
 					say damage dialogue (2)
 					harm commando (2, blow by cow pie)
 				end
@@ -2523,7 +2684,7 @@ func try yeti save: int
 		ally hunt y = wolf y
 	end
 	fatal blow = blow by nothing
-	zombie_host_sound (3)
+	play cue (3)
 	say dialogue trio (200, 201, 202)
 	return 1
 end
@@ -2537,14 +2698,14 @@ func ally strike
 		   absolute (zombie x[ally victim] - ally hunt x) < 40 &&
 		   absolute (zombie y[ally victim] - ally hunt y) < 40
 			kill zombie (ally victim)
-			zombie_host_sound (1)
+			play cue (1)
 		end
 	elsif ally victim == blow by wolf
 		// The wolf still cannot be hurt until the piglets are safe, but it
 		// can be seen off.
 		wolf leaving = 1
 		wolf hit time = 400
-		zombie_host_sound (1)
+		play cue (1)
 	elsif ally victim == blow by nut && squirrel active <> 0
 		send squirrel home
 	end
@@ -2930,7 +3091,7 @@ func call coyote (caller: int)
 	if called >= 0
 		weaken (called, caller)
 		coyote call wait = coyote call rest
-		zombie_host_sound (1)
+		play cue (1)
 		say dialogue (197)
 	end
 end
@@ -3066,7 +3227,7 @@ func coyote hunt (i: int, guarded: int, elapsed: int)
 		coyote bite gate = coyote pack bite gap
 	end
 	zombie bite wait[i] = coyote bite wait
-	zombie_host_sound (2)
+	play cue (2)
 	if prey >= 0
 		zombie life[prey] -= (coyote rabbit bite + player level) * zombie pace[i] / 100
 		zombie hit time[prey] = 120
@@ -3291,7 +3452,7 @@ func update rabbit (i: int, elapsed: int)
 	   rabbit bite gate == 0
 		zombie bite wait[i] = rabbit bite wait
 		rabbit bite gate = rabbit pack bite gap
-		zombie_host_sound (2)
+		play cue (2)
 		hurt commando (zombie contact damage[i], i)
 	end
 end
@@ -3487,7 +3648,7 @@ func squirrel nut impact (impact x: int, impact y: int)
 	def dx: int
 	def dy: int
 	if absolute (player x - impact x) < 28 && absolute (player y - impact y) < 30
-		zombie_host_sound (2)
+		play cue (2)
 		say damage dialogue (2)
 		harm commando (1, blow by nut)
 	end
@@ -3678,7 +3839,7 @@ func update rescue pigs (elapsed: int)
 				if dx < 40 && dy < 42
 					pig state[i] = pig carried
 					pig carried index = i
-					zombie_host_sound (3)
+					play cue (3)
 					say dialogue (31 + random number (3))
 				end
 			end
@@ -3749,7 +3910,7 @@ func update rescue pigs (elapsed: int)
 				pig saved count += 1
 				player score += 50
 				player score += pig rescue bonus
-				zombie_host_sound (3)
+				play cue (3)
 				if pig saved count >= max rescue pigs
 					say dialogue (35)
 				else
@@ -3973,12 +4134,12 @@ func update dog (elapsed: int)
 			dog attack time = 700
 			dog hit time = 100
 			zombie life[target] -= 8 + dog rank * 3
-			zombie_host_sound (2)
+			play cue (2)
 			if zombie life[target] <= 0
 				say enemy dialogue (zombie type[target])
 				kill zombie (target)
 				player score += 5
-				zombie_host_sound (1)
+				play cue (1)
 			end
 		end
 	end
@@ -4111,7 +4272,7 @@ func mow (rank: int)
 				say enemy dialogue (zombie type[i])
 				kill zombie (i)
 				player score += 8
-				zombie_host_sound (1)
+				play cue (1)
 			end
 		end
 		++i
@@ -4272,7 +4433,7 @@ func chip enemy (i: int, damage: int, stun: int)
 		say enemy dialogue (zombie type[i])
 		kill zombie (i)
 		player score += 8
-		zombie_host_sound (1)
+		play cue (1)
 	end
 end
 
@@ -4457,7 +4618,7 @@ func update time stop (elapsed: int)
 			if time stop cooldown < 10000
 				time stop cooldown = 10000
 			end
-			zombie_host_sound (3)
+			play cue (3)
 		end
 	end
 end
@@ -4588,13 +4749,13 @@ func update wolf (elapsed: int)
 	if dx < 32 && dy < 42 && wolf attack time == 0
 		wolf attack time = 800
 		wolf hit time = 100
-		zombie_host_sound (2)
+		play cue (2)
 		if target kind == 1
 			zombie life[target zombie] -= 20
 			if zombie life[target zombie] <= 0
 				kill zombie (target zombie)
 				player score += 10
-				zombie_host_sound (1)
+				play cue (1)
 			end
 		elsif target kind == 2
 			pig life[target pig] -= 2
@@ -4668,7 +4829,8 @@ func fire enhanced bullet
 	if pistol <> 0
 		player shoot time = 300
 	end
-	zombie_host_sound (0)
+	add gun heat (pistol)
+	play shot sound (pistol)
 end
 
 func update enhanced bullets (elapsed: int)
@@ -4717,7 +4879,7 @@ func update enhanced bullets (elapsed: int)
 							say enemy dialogue (zombie type[target])
 							kill zombie (target)
 							player score += 10
-							zombie_host_sound (1)
+							play cue (1)
 						end
 					end
 				if bullet active[i] <> 0 && wolf active <> 0
@@ -4735,7 +4897,7 @@ func update enhanced bullets (elapsed: int)
 								say dialogue (28 + random number (3))
 								player score += 100
 								player score += wolf defeat bonus
-								zombie_host_sound (1)
+								play cue (1)
 							end
 						else
 							// Gunfire cannot damage the wolf until all piglets
@@ -4890,7 +5052,7 @@ func update enhanced zombies (elapsed: int)
 			dy = absolute (zombie y[i] - target y)
 			if dx < 28 && dy < 42 && zombie hit time[i] == 0
 				zombie hit time[i] = enemy bite gap
-				zombie_host_sound (2)
+				play cue (2)
 				if target kind == 0
 					say damage dialogue (0)
 					harm commando (zombie contact damage[i], i)
@@ -4904,7 +5066,7 @@ func update enhanced zombies (elapsed: int)
 				elsif target kind == 2
 					pig life[target pig] -= 1
 					pig hit time[target pig] = 250
-					zombie_host_sound (2)
+					play cue (2)
 					if pig life[target pig] <= 0
 						lose rescue pig (target pig)
 					end
@@ -5274,7 +5436,7 @@ func update enhanced player (keys: dword, elapsed: int)
 	if player y > 470
 		player y = 470
 	end
-	if (keys & key a) <> 0 && player shoot time <= 0
+	if (keys & key a) <> 0 && player shoot time <= 0 && player gun jammed == 0
 		fire enhanced bullet
 		if player shoot time <= 0
 			player shoot time = player attack delay
@@ -5450,6 +5612,7 @@ func draw enhanced game
 	def status cripple = 0
 	def status speed = 0
 	def status rapid = 0
+	def status coolant = 0
 	def pig carried draw = 0
 	def laser end x = 0
 	def night = (day time / enhanced daytime) % 2
@@ -5467,6 +5630,9 @@ func draw enhanced game
 	end
 	if player rapid time > 0
 		status rapid = 1
+	end
+	if player coolant time > 0
+		status coolant = 1
 	end
 	if player shoot time > 0
 		player state = 2
@@ -5583,7 +5749,8 @@ func draw enhanced game
 	draw ally
 	draw regrowth
 	paint player status (player x, player y, status damage,
-		status poison, status cripple, status speed, status rapid)
+		status poison, status cripple, status speed, status rapid,
+		status coolant)
 	if dialogue time > 0
 		paint dialogue (dialogue id, player x, player y)
 	end
@@ -5594,8 +5761,15 @@ func draw enhanced game
 		end
 		++i
 	end
+	def gun state = 0
+	if player gun jammed <> 0
+		gun state = 1
+	elsif player coolant time > 0
+		gun state = 2
+	end
 	paint hud (player score, player life, player level, night, living,
-		pig event started, pig saved count, player ammo, player ammo max)
+		pig event started, pig saved count, player ammo, player ammo max,
+		player life max, player gun heat, gun heat max, gun state)
 	if upgrade pending <> 0 && upgrade menu == 0
 		paint upgrade waiting
 	end
@@ -5615,9 +5789,11 @@ end
 // One frame of the Enhanced game.
 func update enhanced game (keys: dword, elapsed: int)
 	record history (elapsed)
+	update enhanced ambience (elapsed)
 	update ally (elapsed)
 	update stare (elapsed)
 	update enhanced player (keys, elapsed)
+	update gun heat (elapsed)
 	update dialogue (elapsed)
 	update enhanced bullets (elapsed)
 	if pig event started == 0
@@ -5969,11 +6145,11 @@ func update high scores (keys: dword)
 		if high score selection == 1
 			high score classic = 0
 			reset high score (0)
-			zombie_host_sound (3)
+			play cue (3)
 		elsif high score selection == 3
 			high score enhanced = 0
 			reset high score (1)
-			zombie_host_sound (3)
+			play cue (3)
 		elsif high score selection == 4
 			screen = screen launcher
 		end
@@ -6094,15 +6270,15 @@ end
 
 func draw help enhanced rules
 	draw help line ("CARRY THE PIGLETS TO THE BARN.", 146)
-	draw help line ("SHOOT THE WOLF TO SLOW HIM DOWN.", 180)
-	draw help line ("SAVE ALL THREE PIGLETS BEFORE YOU", 202)
-	draw help line ("CAN HURT HIM.", 224)
-	draw help line ("IF YOU CANCEL AN UPGRADE, IT", 258)
-	draw help line ("WAITS FOR YOU. PRESS START, THEN", 280)
-	draw help line ("PICK CHOOSE UPGRADE.", 302)
-	draw help line ("DAY AND NIGHT CHANGE ONLY HOW THE", 336)
-	draw help line ("FIELD LOOKS.", 358)
-	draw help line ("TIME STOP BRINGS A YETI FRIEND.", 380)
+	draw help line ("SHOOT THE WOLF TO SLOW HIM DOWN.", 168)
+	draw help line ("SAVE ALL THREE PIGLETS BEFORE YOU", 190)
+	draw help line ("CAN HURT HIM.", 212)
+	draw help line ("THE GUN HEATS UP AS YOU FIRE AND", 240)
+	draw help line ("JAMS WHEN FULL. BLUE COOLANT", 262)
+	draw help line ("CRATES KEEP IT COOL FOR A WHILE.", 284)
+	draw help line ("CANCELLED UPGRADES WAIT IN PAUSE.", 312)
+	draw help line ("NIGHT ONLY CHANGES HOW IT LOOKS.", 340)
+	draw help line ("TIME STOP BRINGS A YETI FRIEND.", 362)
 end
 
 func draw help screen

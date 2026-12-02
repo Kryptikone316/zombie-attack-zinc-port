@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Synthesize the Classic Game's replacement sounds: zinc/sounds/*.wav.
+"""Synthesize the port's own sounds: zinc/sounds/*.wav for Classic Game (the
+thirteen that stand in for the original samples) and zinc/sounds/enhanced/*.wav
+(five more that only Enhanced Game plays: a rifle shot, a pistol shot, a thump
+for a hit or a bite, a chime, and the hiss of a gun that has overheated).
 
 The original game's samples are not covered by its licence (see NOTICE.md), so
 the port ships these instead. They are made here from nothing but arithmetic and
@@ -16,6 +19,7 @@ import wave
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parents[1] / "sounds"
+OUT_ENHANCED = OUT / "enhanced"
 RATE = 11025
 
 
@@ -105,6 +109,83 @@ def gun():
         level = rng.uniform(0.85, 1.0)
         mix(out, crack, 0.022 + shot * 0.095, level)
         mix(out, thump, 0.022 + shot * 0.095, 0.6 * level)
+    return out
+
+
+# -- Enhanced Game: one sound for each thing that happens -------------------------
+
+def crack(rng, seconds, bright, decay):
+    body = highpass(lowpass(noise(rng, samples(seconds)), bright), 300)
+    return shaped(unit(body), lambda t: math.exp(-t / decay))
+
+
+def thump(seconds, start, end, decay):
+    """A sine falling from start to end hertz, dying away."""
+    phase, out = 0.0, []
+    for n in range(samples(seconds)):
+        t = n / RATE
+        phase += 2.0 * math.pi * (start + (end - start) * min(1.0, t / seconds)) / RATE
+        out.append(math.sin(phase) * math.exp(-t / decay))
+    return out
+
+
+def shot():
+    """One rifle shot: a sharp crack, a low thump, and a fading echo."""
+    rng = random.Random(501)
+    out = silence(0.42)
+    mix(out, crack(rng, 0.2, 3400, 0.014), 0.0, 1.0)
+    mix(out, thump(0.2, 170, 60, 0.03), 0.0, 0.7)
+    mix(out, lowpass(crack(rng, 0.3, 1500, 0.07), 1500), 0.085, 0.28)
+    return out
+
+
+def pistol():
+    """A lighter, higher pop than the rifle."""
+    rng = random.Random(502)
+    out = silence(0.25)
+    mix(out, crack(rng, 0.14, 4600, 0.009), 0.0, 1.0)
+    mix(out, thump(0.12, 240, 110, 0.018), 0.0, 0.4)
+    mix(out, lowpass(crack(rng, 0.18, 1800, 0.045), 1800), 0.05, 0.2)
+    return out
+
+
+def hurt():
+    """Something struck or bitten: a dull thump with a short grunt."""
+    rng = random.Random(503)
+    out = silence(0.34)
+    mix(out, thump(0.3, 120, 55, 0.07), 0.0, 1.0)
+    burst = lowpass(noise(rng, samples(0.18)), 700)
+    mix(out, shaped(unit(burst), curve([(0, 0), (0.01, 1), (0.18, 0)])), 0.0, 0.45)
+    grunt = voice(rng, 0.2, curve([(0, 150), (0.2, 96)]),
+                  [(0, "o"), (0.2, "a")], breath=0.3,
+                  envelope=curve([(0, 0), (0.02, 1), (0.2, 0)]))
+    mix(out, grunt, 0.02, 0.35)
+    return out
+
+
+def chime():
+    """Good news: two soft bell notes, the second a fifth above the first."""
+    out = silence(0.55)
+    for start, hertz, level in ((0.0, 880.0, 1.0), (0.11, 1320.0, 0.85)):
+        note = [math.sin(2.0 * math.pi * hertz * n / RATE)
+                + 0.35 * math.sin(2.0 * math.pi * hertz * 2.0 * n / RATE)
+                + 0.12 * math.sin(2.0 * math.pi * hertz * 3.0 * n / RATE)
+                for n in range(samples(0.42))]
+        mix(out, shaped(note, lambda t: min(1.0, t / 0.008) * math.exp(-t / 0.13)),
+            start, level)
+    return out
+
+
+def overheat():
+    """A gun that has had too much: a metal tick, then steam escaping."""
+    rng = random.Random(504)
+    out = silence(0.8)
+    tick = resonate(noise(rng, samples(0.05)), 2300, 400)
+    mix(out, shaped(unit(tick), curve([(0, 0), (0.002, 1), (0.05, 0)])), 0.0, 0.8)
+    steam = resonate(noise(rng, samples(0.7)),
+                     curve([(0, 3600), (0.3, 3000), (0.7, 2200)]), 1500)
+    mix(out, shaped(unit(steam), curve([(0, 0), (0.04, 1), (0.25, 0.8), (0.7, 0)])),
+        0.04, 1.0)
     return out
 
 
@@ -308,18 +389,31 @@ SOUNDS = {  # name: (maker, loudness, ceiling), both in 8-bit steps from silence
     "surround03": (surround03, 6.5, 58),
 }
 
+SOUNDS_ENHANCED = {  # the same, for the sounds only Enhanced Game plays
+    "shot": (shot, 6.0, 60),
+    "pistol": (pistol, 4.0, 42),
+    "hurt": (hurt, 8.0, 52),
+    "chime": (chime, 6.5, 36),
+    "overheat": (overheat, 6.0, 40),
+}
 
-def main():
-    OUT.mkdir(exist_ok=True)
-    for name, (maker, loudness, ceiling) in SOUNDS.items():
+
+def write(directory, table):
+    directory.mkdir(exist_ok=True)
+    for name, (maker, loudness, ceiling) in table.items():
         signal = levelled(maker(), loudness, ceiling)
         data = bytes(max(0, min(255, 128 + int(round(v)))) for v in signal)
-        with wave.open(str(OUT / f"{name}.wav"), "wb") as handle:
+        with wave.open(str(directory / f"{name}.wav"), "wb") as handle:
             handle.setnchannels(1)
             handle.setsampwidth(1)
             handle.setframerate(RATE)
             handle.writeframes(data)
-        print(f"wrote {name}.wav")
+        print(f"wrote {directory.name}/{name}.wav")
+
+
+def main():
+    write(OUT, SOUNDS)
+    write(OUT_ENHANCED, SOUNDS_ENHANCED)
 
 
 if __name__ == "__main__":

@@ -27,9 +27,12 @@
 
 #define GAME_W 640
 #define GAME_H 480
-#define ASSET_COUNT 40
-#define WAVE_COUNT 13
-#define WAVE_CHANNELS 4
+#define ASSET_COUNT 42
+#define WAVE_COUNT 18
+/* The first 13 are the original game's sounds (and their stand-ins); the rest
+ * are played only by Enhanced Game, and are loaded from its folder. */
+#define CLASSIC_WAVE_COUNT 13
+#define WAVE_CHANNELS 5
 /* The original samples are 8-bit; this leaves headroom when four overlap. */
 #define WAVE_GAIN 96
 /* About 60 ms queued ahead of the audio thread. */
@@ -107,7 +110,8 @@ static const char *asset_names[ASSET_COUNT] = {
     "pickup-ammo.bmp", "lawn-mower.bmp", "wood-chipper.bmp",
     "squirrel.bmp", "bad-nut.bmp", "icon.bmp", "yeti.bmp",
     "farmer-easter-egg.bmp", "sky.bmp", "sunmoon.bmp", "font.bmp",
-    "zombie-coyote.bmp", "zombie-rabbit.bmp", "corpses.bmp", "yeti-ally.bmp"
+    "zombie-coyote.bmp", "zombie-rabbit.bmp", "corpses.bmp", "yeti-ally.bmp",
+    "pickup-coolant.bmp", "status-coolant.bmp"
 };
 
 typedef struct {
@@ -127,7 +131,8 @@ static const char *wave_names[WAVE_COUNT] = {
     "zombie_sound01.wav", "zombie_sound02.wav", "zombie_sound03.wav",
     "zombie_sound04.wav", "zombie_sound05.wav", "zombie_sound06.wav",
     "zombie_sound07.wav", "zombie_sound08.wav",
-    "surround01.wav", "surround02.wav", "surround03.wav"
+    "surround01.wav", "surround02.wav", "surround03.wav",
+    "shot.wav", "pistol.wav", "hurt.wav", "chime.wav", "overheat.wav"
 };
 static wave_t waves[WAVE_COUNT];
 static wave_channel_t wave_channels[WAVE_CHANNELS];
@@ -310,12 +315,13 @@ static int load_wav(const char *path, wave_t *wave)
 
 /* The port ships its own sounds in classic/. A player's copies of the original
    samples, which the package cannot include, take precedence file by file from
-   original-sounds/. See README.md. */
+   original-sounds/. See README.md. The sounds only Enhanced Game plays are
+   the port's own, in enhanced/. */
 static void load_waves(void)
 {
     char path[512];
-    int i, originals = 0, replacements = 0;
-    for (i = 0; i < WAVE_COUNT; i++) {
+    int i, originals = 0, replacements = 0, enhanced = 0;
+    for (i = 0; i < CLASSIC_WAVE_COUNT; i++) {
         snprintf(path, sizeof(path), "%s/original-sounds/%s", data_root,
                  wave_names[i]);
         if (load_wav(path, &waves[i]) == 0) {
@@ -331,8 +337,15 @@ static void load_waves(void)
         else
             fprintf(stderr, "zombie: unable to load %s\n", path);
     }
-    fprintf(stderr, "zombie: classic sounds: %d original, %d from the port\n",
-            originals, replacements);
+    for (; i < WAVE_COUNT; i++) {
+        snprintf(path, sizeof(path), "%s/enhanced/%s", data_root, wave_names[i]);
+        if (load_wav(path, &waves[i]) == 0)
+            enhanced++;
+        else
+            fprintf(stderr, "zombie: unable to load %s\n", path);
+    }
+    fprintf(stderr, "zombie: classic sounds: %d original, %d from the port; "
+            "enhanced sounds: %d\n", originals, replacements, enhanced);
 }
 
 static void release_waves(void)
@@ -473,7 +486,6 @@ static void fill_rect(int x, int y, int w, int h, unsigned short color)
     }
 }
 
-static void audio_tone(int id);
 void zombie_host_set_volumes(int sound, int music, int global);
 
 int zombie_host_init(int unused)
@@ -733,31 +745,13 @@ void zombie_host_present(int unused)
     if (display_active) hwdisp_present(framebuffer, GAME_W, GAME_H, GAME_W * 2);
 }
 
-static int tone_frames[4];
-static unsigned int tone_phase[4];
-static unsigned int tone_step[4];
-
-static void audio_tone(int id)
-{
-    static const unsigned int steps[4] = { 382293, 510417, 680891, 255208 };
-    int slot = id & 3;
-    tone_frames[slot] = id == 0 ? 2400 : 7200;
-    tone_phase[slot] = 0;
-    tone_step[slot] = steps[slot];
-}
-
-void zombie_host_sound(int id)
-{
-    if (audio_active && sound_volume > 0 && global_volume > 0) audio_tone(id);
-}
-
 /* Tops the ring up to a fixed cushion, so playback keeps pace with the
  * audio clock whatever the frame rate is. */
 void zombie_host_audio_pump(int unused)
 {
     static short buffer[AUDIO_MAX_FRAMES * 2];
     unsigned int queued = 0;
-    int i, j, frames, sample, volume;
+    int i, frames, sample, volume;
     (void)unused;
     if (!audio_active) return;
     hwaudio_get_stats(NULL, NULL, &queued);
@@ -766,17 +760,7 @@ void zombie_host_audio_pump(int unused)
     if (frames > AUDIO_MAX_FRAMES) frames = AUDIO_MAX_FRAMES;
     volume = sound_volume * global_volume;
     for (i = 0; i < frames; i++) {
-        sample = 0;
-        for (j = 0; j < 4; j++) {
-            if (tone_frames[j] > 0) {
-                sample += (tone_phase[j] & 0x80000000u) ? 900 : -900;
-                tone_phase[j] += tone_step[j];
-                tone_frames[j]--;
-            }
-        }
-        if (sample > 3000) sample = 3000;
-        if (sample < -3000) sample = -3000;
-        sample = (sample + mix_waves()) * volume / 25;
+        sample = mix_waves() * volume / 25;
         buffer[i * 2] = (short)sample;
         buffer[i * 2 + 1] = (short)sample;
     }

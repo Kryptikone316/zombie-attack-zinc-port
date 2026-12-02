@@ -65,6 +65,8 @@ public equ art coyote = 36
 public equ art rabbit = 37
 public equ art corpses = 38
 public equ art yeti ally = 39
+public equ art pickup coolant = 40
+public equ art status coolant = 41
 
 // Colours are RGB565.
 equ colour white = 65535
@@ -78,6 +80,8 @@ equ colour panel = 20960
 equ colour selected = 16904
 equ colour dog life = 9637
 equ colour nut pulse = 34784
+equ colour cooling = 64480
+equ colour cooled = 21695
 
 ///////////////////////////////////////////////////////////////////////////////
 // The 5x7 menu font
@@ -344,9 +348,9 @@ public func paint player (x: int, y: int, frame: int, direction: int,
 end
 
 public func paint player status (x: int, y: int, damage: int, poison: int,
-		cripple: int, speed: int, rapid: int)
+		cripple: int, speed: int, rapid: int, coolant: int)
 	def slot = 0
-	def count = damage + poison + cripple + speed + rapid
+	def count = damage + poison + cripple + speed + rapid + coolant
 	def start = x - count * 12
 	if damage <> 0
 		zombie_host_sprite (art status damage, 0, 0, 24, 24, start + slot * 24,
@@ -370,6 +374,11 @@ public func paint player status (x: int, y: int, damage: int, poison: int,
 	end
 	if rapid <> 0
 		zombie_host_sprite (art status rapid, 0, 0, 24, 24, start + slot * 24,
+			y - 98, 0)
+		++slot
+	end
+	if coolant <> 0
+		zombie_host_sprite (art status coolant, 0, 0, 24, 24, start + slot * 24,
 			y - 98, 0)
 	end
 end
@@ -449,6 +458,8 @@ public func paint pickup (type: int, x: int, y: int, pulse: int)
 		asset = art pickup speed
 	elsif type == 3
 		asset = art pickup rapid
+	elsif type == 5
+		asset = art pickup coolant
 	else
 		asset = art pickup ammo
 	end
@@ -552,10 +563,68 @@ func paint time icon (x: int, y: int, night: int)
 	end
 end
 
+// A bar of the given size, filled in proportion to part of whole.
+func paint bar (x: int, y: int, width: int, height: int, part: int, whole: int,
+		colour: int)
+	def filled = 0
+	if whole > 0 && part > 0
+		filled = width * part / whole
+		if filled > width
+			filled = width
+		end
+	end
+	if filled > 0
+		zombie_host_fill (x, y, filled, height, colour)
+	end
+end
+
+// The third row of the HUD: how much life is left, and the gun. The gun meter
+// is its heat, as in the original: green while cool, yellow, then orange as it
+// nears full, and red with OVERHEAT when it has jammed. While a coolant crate
+// is working the bar is blue and the label says COOL. Only the label knows the
+// ammunition (PISTOL once it is gone); the bar never follows it shot by shot.
+func paint meters (life: int, life max: int, ammo: int, ammo max: int,
+		heat: int, heat max: int, gun state: int)
+	def life colour = colour green
+	def heat colour = colour green
+	if life * 2 <= life max
+		life colour = colour yellow
+	end
+	if life * 4 <= life max
+		life colour = colour red
+	end
+	if heat * 10 >= heat max * 8
+		heat colour = colour cooling
+	elsif heat * 2 >= heat max
+		heat colour = colour yellow
+	end
+	if gun state == 1
+		heat colour = colour red
+	elsif gun state == 2
+		heat colour = colour cooled
+	end
+	paint label ("LIFE", 6, 41, 1)
+	zombie_host_fill (36, 39, 202, 12, colour selected)
+	zombie_host_fill (37, 40, 200, 10, colour black)
+	paint bar (37, 40, 200, 10, life, life max, life colour)
+	if gun state == 1
+		paint label colour ("OVERHEAT", 242, 41, 1, colour red)
+	elsif gun state == 2
+		paint label colour ("COOL", 242, 41, 1, colour cooled)
+	elsif ammo > 0
+		paint label ("GUN", 242, 41, 1)
+	else
+		paint label ("PISTOL", 242, 41, 1)
+	end
+	zombie_host_fill (294, 39, 176, 12, colour selected)
+	zombie_host_fill (295, 40, 174, 10, colour black)
+	paint bar (295, 40, 174, 10, heat, heat max, heat colour)
+end
+
 public func paint hud (score: int, life: int, level: int, night: int,
 		count: int, rescue active: int, pigs saved: int, ammo: int,
-		ammo max: int)
-	zombie_host_fill (0, 0, 640, 39, colour hud bar)
+		ammo max: int, life max: int, heat: int, heat max: int, gun state: int)
+	zombie_host_fill (0, 0, 640, 52, colour hud bar)
 	paint label ("ZOMBIE ATTACK", 6, 4, 1)
 	paint label ("AMMO", 170, 4, 1)
 	paint label number (ammo, 200, 4, 1, colour white)
@@ -577,6 +646,7 @@ public func paint hud (score: int, life: int, level: int, night: int,
 	end
 	paint label ("Z", 560, 25, 1)
 	paint number (570, 25, count)
+	paint meters (life, life max, ammo, ammo max, heat, heat max, gun state)
 end
 
 func menu entry (text: [] char, x: int, y: int, scale: int, lit: int,
@@ -821,8 +891,8 @@ public func paint dialogue (id: int, x: int, y: int)
 	end
 	// The bubble grows upwards, clear of the status icons over the head.
 	top = y - 107 - height
-	if top < 42
-		top = 42
+	if top < 56
+		top = 56
 	end
 	zombie_host_fill (left, top, width, height, colour black)
 	zombie_host_fill (left + 2, top + 2, width - 4, height - 4, colour yellow)

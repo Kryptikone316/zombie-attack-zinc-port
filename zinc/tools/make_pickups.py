@@ -124,6 +124,27 @@ def status_rapid(draw):
                   (23, 9), (19, 9)], fill=5)
 
 
+def coolant(draw):
+    # A blue gas canister with a white snowflake: the gun's coolant.
+    draw.rectangle((9, 2, 14, 6), fill=9, outline=6)
+    draw.rectangle((5, 6, 18, 22), fill=12, outline=6)
+    draw.line((7, 14, 16, 14), fill=3)
+    draw.line((11, 9, 11, 19), fill=3)
+    draw.line((12, 9, 12, 19), fill=3)
+    draw.line((8, 11, 15, 18), fill=3)
+    draw.line((8, 18, 15, 11), fill=3)
+
+
+def status_coolant(draw):
+    # A small blue snowflake on a dark ground, for the status row.
+    for width, colour in ((4, 6), (2, 12)):
+        draw.line((2, 8, 14, 8), fill=colour, width=width)
+        draw.line((8, 2, 8, 14), fill=colour, width=width)
+        draw.line((3, 3, 13, 13), fill=colour, width=max(1, width - 1))
+        draw.line((3, 13, 13, 3), fill=colour, width=max(1, width - 1))
+    draw.rectangle((7, 7, 9, 9), fill=3)
+
+
 def crow_frame(draw, offset, wings_up):
     # Dark undead crow with a red eye and sickly green wing highlights.
     draw.ellipse((10 + offset, 12, 23 + offset, 26), fill=6)
@@ -381,11 +402,13 @@ save("pickup-damage.bmp", damage)
 save("pickup-speed.bmp", speed)
 save("pickup-rapid.bmp", rapid)
 save("pickup-ammo.bmp", ammo)
+save("pickup-coolant.bmp", coolant)
 save("status-damage.bmp", status_damage)
 save("status-poison.bmp", status_poison)
 save("status-cripple.bmp", status_cripple)
 save("status-speed.bmp", status_speed)
 save("status-rapid.bmp", status_rapid)
+save("status-coolant.bmp", status_coolant)
 save("cow-pie.bmp", cow_pie, (24, 16))
 save("animal-chicken.bmp", animal_chicken, (32, 32))
 save("animal-pig.bmp", animal_pig, (48, 36))

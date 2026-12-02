@@ -100,6 +100,7 @@ find "$ENHANCED_DATA" -maxdepth 1 -type f -exec cp -a {} "$DATA_OUT/" \;
 # to original-sounds/, which the package leaves empty so that an update never
 # overwrites them.
 cp "$ROOT/sounds/"*.wav "$DATA_OUT/classic/"
+cp "$ROOT/sounds/enhanced/"*.wav "$DATA_OUT/enhanced/"
 mkdir -p "$DATA_OUT/original-sounds"
 cp "$ROOT/original-sounds.txt" "$DATA_OUT/original-sounds/README.txt"
 chmod 755 "$DIST/zombieattack/run.sh" "$DIST/Zombie Attack.sh"

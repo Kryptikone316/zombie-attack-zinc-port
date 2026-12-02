@@ -128,7 +128,7 @@ Things we learned while using it for this target:
 |---|---|
 | [`zinc/src/`](zinc/src/) | The game, the C host and the [SF3500 glue](zinc/src/sf3500/) |
 | [`zinc/assets/`](zinc/assets/) | Enhanced Game artwork |
-| [`zinc/sounds/`](zinc/sounds/) | Classic Game sounds |
+| [`zinc/sounds/`](zinc/sounds/) | The sounds, and in `enhanced/` the five only Enhanced Game plays |
 | [`zinc/tools/`](zinc/tools/) | Python scripts that make some of the art and the sounds |
 | [`zinc/platform/`](zinc/platform/) | The Zinc profile for H.OS MIPS |
 | [`zinc/build_mips.sh`](zinc/build_mips.sh) | Build and packaging |
@@ -138,7 +138,7 @@ Things we learned while using it for this target:
 
 ## Sounds
 
-Classic Game plays sounds made for this port by
+Both games play sounds made for this port by
 [`zinc/tools/make_sounds.py`](zinc/tools/make_sounds.py). The 2009 game's samples
 are not covered by its licence and are not included. You can add your own copies
 on the SD card for the original sound: see

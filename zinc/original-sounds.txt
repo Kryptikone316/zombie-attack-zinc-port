@@ -1,8 +1,8 @@
 Original sounds (optional)
 ==========================
 
-Classic Game comes with sounds made for this port. To hear the sounds of the
-2009 original instead, put your own copies of these files in this folder:
+The game comes with sounds made for this port. To hear the sounds of the 2009
+original instead, put your own copies of these files in this folder:
 
   gun.wav
   zombie_hit.wav

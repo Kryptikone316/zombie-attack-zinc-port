@@ -24,7 +24,7 @@ has Controls, Classic, and Enhanced pages, turned with L1 and R1. Settings are
 stored as `data/settings.cfg` so volume and Enhanced Speech choices survive a
 return to the frontend. Enhanced Speech defaults on, and can be toggled with
 Left/Right in Settings; it only affects Enhanced-mode dialogue bubbles. The
-host plays WAV samples in Classic and generated effects in Enhanced. There is
+host plays WAV samples in both modes. There is
 no music stream, so the music value is retained for future work.
 
 Classic and Enhanced best scores are stored independently in
@@ -46,7 +46,7 @@ off-by-one in the source only spawned two. See
 ## Original sounds (optional)
 
 The 2009 game's sound samples are not covered by its GPL licence, so they are
-not included. Classic Game plays replacements made for this port instead, with
+not included. The game plays replacements made for this port instead, with
 the same file names and lengths. If you would rather hear the originals:
 
 1. Download `ZombieAttack-prealfa-src.tar.gz` from the original project, in the
@@ -84,7 +84,8 @@ uncommon llamas, and exceedingly rare unicorn elites. Sheep, goats, and llamas
 occupy distinct stat tiers between pigs and cows. Occasional tinted mutations
 can inflict poison damage-over-time or temporarily cripple movement; status
 icons appear above the commando. Rare farm-themed pickups provide health
-restoration, damage, movement speed, firing-rate, or ammunition replenishment.
+restoration, damage, movement speed, firing-rate, ammunition replenishment, or
+gun coolant (see Gun heat, below).
 Rifle ammunition is finite; at zero, the commando falls back to a weaker,
 slower pistol shot that remains combat-viable. Enhanced ammo pickups are
 common enough to sustain rifle use, become guaranteed when reserves are low,
@@ -190,7 +191,32 @@ dimensions and animation contracts are preserved so this is a visual-only
 replacement.
 
 The primary HUD uses larger, separated text and displays a sun icon during
-daytime or a crescent moon at night.
+daytime or a crescent moon at night. Under it is a row of two meters, as in
+Classic: a **Life** bar that is green, then yellow below half and red below a
+quarter, and a **Gun** bar that shows the heat of the rifle: green while it is
+cool, yellow past half, orange near full and red, with **Overheat** in red
+beside it, once it has jammed. The ammunition is the number in the top row; the
+Gun label reads **Pistol** once the rifle is out of it.
+
+Gun heat (Enhanced). The rifle heats with every shot and cools all the time. A
+full gun jams, and stays jammed until it has cooled to 40 percent, which takes
+about two seconds; the pistol makes so little heat that it never jams. The
+upgrades change how it behaves: **More Shots** makes room for more heat (a fifth
+more at each rank, twice as much at rank five) as well as more ammunition, while
+**Fast Shoot** makes the gun fire faster, with each shot making somewhat less
+heat but the heat arriving sooner. A rare blue **coolant** crate (more likely to
+turn up when the gun is hot) takes half the heat off at once and, for twelve
+seconds, cuts the heat of each shot to two fifths and doubles the cooling. The
+buff shows as a snowflake above the commando, the Gun bar turns blue and its
+label reads **Cool**. In that time the gun does not jam even if it is fired
+without a pause.
+
+Enhanced Game has sound of its own: a rifle shot, a lighter pistol shot, a thump
+for anything struck or bitten, a chime for pickups and good news, the original
+game's zombie-hit sound when a zombie falls, and its groans and surrounding
+sounds (the groans only while there are zombies about), and the hiss of a gun
+that has jammed. The five sounds that are the Enhanced Game's alone are in
+`data/enhanced/`.
 
 Enemy sprites face the commando based on their position, and the depth renderer
 draws every active enemy consistently.

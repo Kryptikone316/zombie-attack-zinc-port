@@ -85,9 +85,10 @@ Copyright (C) 2026 AthruZ (Kryptikone316), GPL version 3 or later:
 
 - the Zinc game code and the C host in `zinc/src/`, apart from `zinc/src/sf3500/`;
 - the artwork added for this port, in `zinc/assets/` (see below);
-- the replacement sounds in `zinc/sounds/`. `zinc/tools/make_sounds.py`
-  synthesizes them from arithmetic and seeded noise; it reads and reuses no
-  recording;
+- the sounds in `zinc/sounds/`: thirteen that stand in for the original
+  game's samples, and five more that only Enhanced Game plays (`enhanced/`).
+  `zinc/tools/make_sounds.py` synthesizes them all from arithmetic and seeded
+  noise; it reads and reuses no recording;
 - the commando's dialogue, the menu font in `zinc/src/zombie_draw.zc`, the build
   scripts and the documentation.
 

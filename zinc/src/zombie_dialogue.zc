@@ -13,7 +13,7 @@
 
 import "base/types"
 
-public equ dialogue count = 203
+public equ dialogue count = 210
 
 public func dialogue first line (id: int): [] char
 	if id == 1
@@ -621,6 +621,27 @@ public func dialogue first line (id: int): [] char
 	end
 	if id == 202
 		return "I'VE BEEN HERE BEFORE."
+	end
+	if id == 203
+		return "COOL AS ICE."
+	end
+	if id == 204
+		return "CHILL OUT, BABY."
+	end
+	if id == 205
+		return "STAY FROSTY."
+	end
+	if id == 206
+		return "ICE COLD."
+	end
+	if id == 207
+		return "TOO HOT TO HANDLE."
+	end
+	if id == 208
+		return "SMOKING BARREL."
+	end
+	if id == 209
+		return "STILL HOT."
 	end
 	return ""
 end
@@ -1231,6 +1252,27 @@ public func dialogue second line (id: int): [] char
 	end
 	if id == 202
 		return "NOT DYING TWICE."
+	end
+	if id == 203
+		return "WELL, THE GUN IS."
+	end
+	if id == 204
+		return "MY RIFLE AGREES."
+	end
+	if id == 205
+		return "THE RIFLE GOT THE MEMO."
+	end
+	if id == 206
+		return "JUST LIKE THE MOVIES."
+	end
+	if id == 207
+		return "LITERALLY."
+	end
+	if id == 208
+		return "NOT A FIGURE OF SPEECH."
+	end
+	if id == 209
+		return "GIVE IT A SECOND."
 	end
 	return ""
 end

@@ -64,20 +64,20 @@ layer, sample channels, named files).
 | Input | Keyboard events | SF3500 `joykey`; D-pad/A/B/Start/Select mapping | Map controls without changing rules |
 | Exit | SDL quit / escape path | Select+Start emergency exit | Preserve safe return path |
 | Bullets | Original red 6x3 directional sheet | Finite rifle ammunition, slower pistol fallback, cooldown, bounded spread, nearest-target collision, and Laser Aim accuracy/damage assistance | Match original collision model |
-| Rifle timing | 80 ms fire delay, 16-shot heat limit, 250 ms heat decay, 2 s overload | Finite ammo and mode-specific cooldowns | Restore original heat and overload cycle |
+| Rifle timing | 80 ms fire delay, 16-shot heat limit, 250 ms heat decay, 2 s overload | Finite ammo; heat that builds with each shot (100,000 units, 4,250 a shot at 90 ms), jams when full and frees itself at 40 percent, with More Shots adding room, Fast Shoot changing the heat per shot, and coolant crates | Restore original heat and overload cycle |
 | Upgrades | Ten one-time flags; no rank system | All ten Enhanced choices have five meaningful ranks; packed rank state remains Zinc-side | Ten one-time flags |
 | Upgrade menu | Blocking level-up menu | Threshold-triggered menu; B/Start cancel; owned ranks disabled | Preserve original selection semantics where possible |
-| Audio | SDL mixed WAV channels | H.OS boundary; generated tones in current baseline | Original WAV behavior is a separate fidelity task |
+| Audio | SDL mixed WAV channels | The same samples (stand-ins for the original's) plus four of its own, mixed on five channels | The original sounds, timed as in the source |
 | Enemies | Three base zombie types with shared life behavior | Typed zombie, farm-animal, and aerial crow profiles, player-level scaling, armor, contact damage, rare mutations, and status effects | Preserve original three-type behavior |
 | Spawn/movement | Off-screen x positions, 75 ms-ish randomized per-pixel movement, original Y pursuit window | On-screen level-scaled movement and target selection | Restore original spawn geometry and movement cadence |
-| Pickups | None | Rare weighted health, damage, speed, rapid-fire, and ammo-crate pickups plus cow-pie hazards with farm-themed sprites | No pickups |
+| Pickups | None | Rare weighted health, damage, speed, rapid-fire, coolant, and ammo-crate pickups plus cow-pie hazards with farm-themed sprites | No pickups |
 
 ## Enhanced rank policy
 
 All ten Enhanced upgrades now have five meaningful ranks:
 
 - Fast Walk, More Shots, Fast Shoot, More Life, and More Damage improve player
-  statistics at each rank;
+  statistics at each rank (More Shots also adds a fifth to the gun's heat room);
 - Laser Aim improves shot accuracy and bonus damage at each rank;
 - Wood Chipper and Lawn Mower improve support duration, cadence, and damage;
 - Time Stop increases freeze duration while shortening its cooldown;
@@ -693,3 +693,45 @@ coyotes the medians are 10.5 and 7.4 min.
   character and number) produce identical screens, and 523 settings and score
   cases (damaged and old-format files included) give identical values and
   identical file bytes. All 281 gameplay checks pass.
+
+### 2026-12-01 — Enhanced Game gets its sounds and its meters
+
+- Enhanced Game had only four generated beeps, so a player heard a faint buzz
+  when firing and nothing else. It now plays the same kinds of sound Classic
+  does: a rifle shot or, with no ammunition, a pistol shot (`shot.wav`,
+  `pistol.wav`); the zombie-hit sound when a zombie falls; `hurt.wav` for
+  anything struck or bitten; `chime.wav` for pickups, a rescued piglet, Time
+  Stop and the yeti's rescue; and the groans (only while a zombie is about) and
+  surrounding sounds at the original's intervals. The four new sounds are made
+  by `make_sounds.py` into `zinc/sounds/enhanced/` and shipped in
+  `data/enhanced/`, with a fifth, `overheat.wav` (below). The beep generator is
+  gone from the host, which gained a fifth sound channel.
+- Choosing a groan uses a random number generator of its own, so sound cannot
+  change what the game does next. All 8,500 recorded frames below the HUD are
+  identical to those from before the change.
+- The Enhanced HUD gained a third row with a colour-coded Life bar and a Gun
+  bar, like Classic's two bars. The HUD is 13 pixels taller, and the speech
+  bubble keeps clear of it. (A first version also had a thin ammunition strip
+  under the Gun bar; it moved with every shot, so it was taken out.)
+- Gun heat is back in Enhanced. It had been dropped on 2026-11-27 when the
+  rifle got finite ammunition (and the original's "More shoots before warm"
+  upgrade became More Shots, +20 rounds), so the Gun bar showed only the pause
+  between shots, which at 90 ms is hardly visible. The rifle now heats with each
+  shot (2,000 plus 25 per millisecond of fire delay, in units where a full gun
+  is 100,000; the pistol makes 2,000) and cools at 16,000 a second all the time.
+  A full gun jams, plays `overheat.wav`, cools at twice the speed, and is free
+  again at 40 percent. From cold, holding fire jams the gun after about 3.7 s
+  (38 shots) and frees it after about 1.9 s. More Shots adds 20,000 of room at
+  each rank (7.4 s and 75 shots at rank 5). Fast Shoot shortens the delay, so the
+  gun fires faster and each shot makes a little less heat. The Gun bar is the heat:
+  green, yellow past half, orange past four fifths, red and labelled OVERHEAT
+  when jammed.
+- A new pickup, the coolant crate (blue canister with a snowflake), takes half
+  the heat off at once and for 12 s cuts each shot's heat to two fifths and
+  doubles the cooling, so the gun does not jam however long it fires. While it
+  lasts, a snowflake shows above the commando, and the Gun bar turns blue with
+  the label COOL. It is about 7 in 100 of the crates that appear, and about 17
+  in 100 when the gun is half hot or more. The commando has four lines for
+  picking one up and three for a jam (said one time in three). Art:
+  `pickup-coolant.bmp` and `status-coolant.bmp` from `make_pickups.py`.
+  How To Play's Enhanced page describes the heat.
